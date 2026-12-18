@@ -1,0 +1,40 @@
+3 5 3 frequent
+1 1 1 frequent
+1 5 4 frequent
+3 1 4 frequent
+2 5 3 frequent
+4 0 7 frequent
+2 2 4 frequent
+3 0 0 frequent
+214 13 7 most marks
+82 0 0 most marks
+349 4 7 most marks
+120 8 4 most marks
+477 7 2 most marks
+7 8 4 most marks
+518 2 0 long kashida
+1 2 2 long kashida
+110 14 5 long kashida
+332 5 6 long kashida
+276 8 6 long kashida
+475 4 2 long kashida
+176 14 6 several glyphs
+339 6 5 several glyphs
+443 11 7 several glyphs
+589 13 3 several glyphs
+295 4 3 thinnest stroke
+301 4 7 thinnest stroke
+334 11 2 thinnest stroke
+172 10 5 thinnest stroke
+9 1 1 thinnest stroke
+428 8 7 thinnest stroke
+78 2 4 smallest dot
+142 7 5 smallest dot
+142 11 6 smallest dot
+146 7 5 smallest dot
+184 13 5 smallest dot
+26 8 4 smallest dot
+77 6 1 evenly spaced
+228 3 0 evenly spaced
+376 8 5 evenly spaced
+525 4 9 evenly spaced

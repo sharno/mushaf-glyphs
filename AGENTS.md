@@ -1,0 +1,38 @@
+# Agent guide
+
+One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748,500 bytes). Goal: as small as possible while every word stays visually faithful. Source fonts and page JSON: `~/hifz/build/generated/book` (`Book::default_root`). Results, trials and commands: `README.md`.
+
+## Never compromise
+
+- **Random access per page.** Any page decodes without decoding the others. Shared data read once up front (shape library, static coding tables, page offset index) is fine. Coder state carried across pages, or a page referring to another page, is not. Per-word access is not needed.
+- **Measure against the original fonts only.** Never against an earlier archive or intermediate output.
+- **No scaling** to make shapes reusable: it changes stroke thickness.
+- **Openings (counters) move with their letter** under any transform.
+- **Curves never become straight lines.**
+- **Dots, marks and openings stay intact:** same set, paired one to one.
+- **Stroke width is kept.** Minute differences are acceptable when the word looks identical.
+
+## Yardstick
+
+`src/judge.rs` judges each token in Hifz display pixels (1,200 px row, 4× supersampling).
+
+| Check | `LIMITS` (strict) | `LOOSE` |
+| --- | --- | --- |
+| Outline shift, both ways | ≤ 1 px | ≤ 1 px |
+| Stroke width, 3 failing samples in a row fail | max(10%, 0.25 px) | max(15%, 0.5 px) |
+| Straight segment ≥ 3 px over an original bend | bend ≤ 0.3 px | bend ≤ 0.3 px |
+| Dots, marks, openings | same set | same set |
+
+`LOOSE` follows the user's "minute stroke-width differences are fine"; its exact numbers are not yet confirmed.
+
+## How to report
+
+- A size counts only when it comes from a packed archive that meets every rule above and `verify` passes on all 83,669 tokens. Label estimates (sampled pages, entropy) as estimates.
+- Report every trial in the same README table, failures included.
+- Show visual proof of the worst cases, not only averages.
+- Results must be deterministic: two runs give identical bytes.
+
+## Code
+
+- Rust. One-off scripts in Go (`go run`).
+- `cargo test --release` (judge cases and range-coder round trip) and `cargo clippy --release` before committing.

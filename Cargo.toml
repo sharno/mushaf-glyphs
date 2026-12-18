@@ -1,0 +1,23 @@
+[package]
+name = "mushaf-parts"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace]
+members = ["reader"]
+
+[dependencies]
+anyhow = "1"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny-skia = "0.12"
+mushaf-reader = { path = "reader" }
+ttf-parser = "0.25"
+rune-text-fonts = { git = "https://github.com/anomalyco/rune", rev = "7a28ffea5f9639087cd4eebc3e7bc4a62b1c17e6", default-features = false, features = ["woff2"] }
+spade = "2.15.1"
+i_overlay = "9.3.0"
+
+[profile.release]
+debug = 1

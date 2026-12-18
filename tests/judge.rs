@@ -1,0 +1,184 @@
+//! The yardstick on shapes with known answers, at 1 font unit = 1 px.
+
+use mushaf_parts::judge::{Failure, LIMITS, Reference, Report, Topology};
+use mushaf_parts::outline::{Contour, Kind, Outline, Pt, Seg};
+use mushaf_parts::source::Scale;
+
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Contour {
+    Contour {
+        start: Pt::new(x0, y0),
+        segs: [(x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+            .map(|(x, y)| Seg::Line(Pt::new(x, y)))
+            .to_vec(),
+    }
+}
+fn reversed(c: Contour) -> Contour {
+    let mut pts: Vec<Pt> = std::iter::once(c.start).chain(c.segs.iter().map(|s| s.end())).collect();
+    pts.reverse();
+    Contour {
+        start: pts[0],
+        segs: pts[1..].iter().map(|&p| Seg::Line(p)).collect(),
+    }
+}
+
+/// A 3 px bar, a 3 px dot above it and a ring with a 10 px opening.
+fn word(bar_height: f32) -> Outline {
+    Outline(vec![
+        rect(0., 0., 40., bar_height),
+        rect(18., 8., 21., 11.),
+        rect(50., 0., 70., 20.),
+        reversed(rect(55., 5., 65., 15.)),
+    ])
+}
+fn judge(original: &Outline, candidate: &Outline) -> Report {
+    Reference::new(original, Scale(1.))
+        .unwrap()
+        .judge(candidate, &LIMITS)
+}
+
+#[test]
+fn identity_passes_with_zero_error() {
+    let r = judge(&word(3.), &word(3.));
+    assert_eq!(r.shift_px, 0.);
+    assert_eq!(r.stroke.run, 0);
+    assert!(r.stroke.samples > 40, "{r:?}");
+    assert_eq!(r.topology, Topology::Same { parts: 3, holes: 1 });
+    assert!(r.passes(&LIMITS));
+}
+
+#[test]
+fn half_pixel_move_passes() {
+    let r = judge(&word(3.), &word(3.).translate(Pt::new(0.5, 0.5)));
+    assert!((r.shift_px - 0.5f32.hypot(0.5)).abs() < 0.05, "{r:?}");
+    assert!(r.passes(&LIMITS), "{r:?}");
+}
+
+#[test]
+fn pixel_and_a_half_move_fails_on_shift() {
+    // The stroke check also fails: no candidate stroke lies within 1 px.
+    let r = judge(&word(3.), &word(3.).translate(Pt::new(1.5, 0.)));
+    let f = r.failures(&LIMITS);
+    assert!(f.contains(&Failure::Shift), "{r:?}");
+    assert!(!f.contains(&Failure::Topology) && !f.contains(&Failure::Straightened), "{r:?}");
+}
+
+#[test]
+fn tiny_dot_moved_almost_a_pixel_keeps_topology() {
+    let tiny = |dx: f32| Outline(vec![rect(0., 0., 30., 3.), rect(10. + dx, 6., 11. + dx, 7.)]);
+    let r = judge(&tiny(0.), &tiny(0.9));
+    assert!(r.passes(&LIMITS), "{r:?}");
+}
+
+#[test]
+fn moved_thin_stroke_is_not_read_as_straightened() {
+    // A 1.2 px stroke moved across itself: its far side lies within reach.
+    let thin = Outline(vec![rect(0., 0., 30., 1.2)]);
+    let r = judge(&thin, &thin.translate(Pt::new(0.3, 0.9)));
+    assert_eq!(r.straightened, 0, "{r:?}");
+}
+
+#[test]
+fn closing_a_sub_half_pixel_gap_is_not_topology() {
+    let gap = |g: f32| Outline(vec![rect(0., 0., 10., 3.), rect(10. + g, 0., 20., 3.)]);
+    let r = judge(&gap(0.3), &gap(0.));
+    assert!(!r.failures(&LIMITS).contains(&Failure::Topology), "{r:?}");
+}
+
+#[test]
+fn closing_a_visible_gap_is_topology() {
+    let gap = |g: f32| Outline(vec![rect(0., 0., 10., 3.), rect(10. + g, 0., 20., 3.)]);
+    let r = judge(&gap(0.8), &gap(0.));
+    assert!(r.failures(&LIMITS).contains(&Failure::Topology), "{r:?}");
+}
+
+#[test]
+fn thicker_stroke_fails_on_width() {
+    // 3 px → 3.5 px: within the 1 px shift limit, but 17% wider.
+    let r = judge(&word(3.), &word(3.5));
+    assert_eq!(r.failures(&LIMITS), vec![Failure::Stroke], "{r:?}");
+    assert!((r.stroke.change_px - 0.5).abs() < 0.05, "{r:?}");
+}
+
+#[test]
+fn small_width_change_passes() {
+    // 3 px → 3.2 px stays inside max(10%, 0.25 px).
+    assert!(judge(&word(3.), &word(3.2)).passes(&LIMITS));
+}
+
+#[test]
+fn missing_dot_fails_topology() {
+    let mut w = word(3.);
+    w.0.remove(1);
+    let r = judge(&word(3.), &w);
+    assert!(r.failures(&LIMITS).contains(&Failure::Topology), "{r:?}");
+}
+
+#[test]
+fn filled_opening_fails_topology() {
+    let mut w = word(3.);
+    w.0.pop();
+    let r = judge(&word(3.), &w);
+    assert!(r.failures(&LIMITS).contains(&Failure::Topology), "{r:?}");
+}
+
+#[test]
+fn moved_dot_fails_even_near_other_ink() {
+    // The dot drops 2 px toward the bar. Every dot edge is still within
+    // 6 px of some bar edge, so only per-part matching catches it.
+    let mut w = word(3.);
+    w.0[1] = rect(18., 6., 21., 9.);
+    let r = judge(&word(3.), &w);
+    assert!(r.failures(&LIMITS).contains(&Failure::Shift), "{r:?}");
+}
+
+fn bump(bulge: f32) -> Outline {
+    // A 20 px square whose top bulges up through a quadratic. Tall enough
+    // that flattening the bulge stays inside the stroke-width limit.
+    Outline(vec![Contour {
+        start: Pt::new(0., 0.),
+        segs: vec![
+            Seg::Line(Pt::new(20., 0.)),
+            Seg::Line(Pt::new(20., 20.)),
+            Seg::Quad(Pt::new(10., 20. + 2. * bulge), Pt::new(0., 20.)),
+            Seg::Line(Pt::new(0., 0.)),
+        ],
+    }])
+}
+
+#[test]
+fn flattened_curve_fails_even_within_shift() {
+    // The curve rises 0.8 px; a straight top stays within 1 px of it.
+    let r = judge(&bump(0.8), &bump(0.));
+    assert_eq!(r.failures(&LIMITS), vec![Failure::Straightened], "{r:?}");
+}
+
+#[test]
+fn original_straight_lines_are_not_flagged() {
+    assert_eq!(judge(&bump(0.), &bump(0.)).straightened, 0);
+}
+
+#[test]
+fn stored_points_rebuild_implied_midpoints() {
+    // on, off, off, on → line-free chain with one implied join.
+    let pts = [
+        (Pt::new(0., 0.), Kind::On),
+        (Pt::new(10., 0.), Kind::Quad),
+        (Pt::new(10., 10.), Kind::Quad),
+        (Pt::new(0., 10.), Kind::On),
+    ];
+    let c = Contour::from_points(&pts).unwrap();
+    assert_eq!(c.start, Pt::new(0., 0.));
+    assert_eq!(
+        c.segs,
+        vec![
+            Seg::Quad(Pt::new(10., 0.), Pt::new(10., 5.)),
+            Seg::Quad(Pt::new(10., 10.), Pt::new(0., 10.)),
+            Seg::Line(Pt::new(0., 0.)),
+        ]
+    );
+    // All off-curve: starts at the join of the last and first.
+    let ring = Contour::from_points(&[(Pt::new(0., 0.), Kind::Quad), (Pt::new(4., 0.), Kind::Quad), (Pt::new(2., 4.), Kind::Quad)]).unwrap();
+    assert_eq!(ring.start, Pt::new(1., 2.));
+    assert_eq!(ring.segs.len(), 3);
+    assert_eq!(ring.segs.last().unwrap().end(), ring.start);
+}
