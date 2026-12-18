@@ -1,5 +1,7 @@
 pub mod archive;
 pub mod cache;
+pub mod cli;
+pub mod cut;
 pub mod draw;
 pub mod fit;
 pub mod grid;

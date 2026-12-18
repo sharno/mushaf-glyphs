@@ -1,43 +1,17 @@
 //! Refits every word with smooth quadratic chains, judges each against its
 //! original, tightens on failure and keeps the original as the last resort.
 //!
-//! usage: refit STRIDE [key=value ...]
-//! keys: share min max rounds smooth length base snap prune limits=strict|loose
+//! usage: refit STRIDE [judge and fitter keys]
 
 use anyhow::{Context, Result};
-use mushaf_parts::fit::{ATTEMPTS, Encoded, PARAMS, Params, encode};
+use mushaf_parts::cli;
+use mushaf_parts::fit::{ATTEMPTS, Encoded, encode};
 use mushaf_parts::grid::{Grid, GridPt};
-use mushaf_parts::judge::{LIMITS, LOOSE, Limits, Reference};
+use mushaf_parts::judge::Reference;
 use mushaf_parts::source::Book;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::time::Instant;
-
-fn parse(a: &[String]) -> Result<(Params, Limits)> {
-    a.iter().try_fold((PARAMS, LIMITS), |(p, l), kv| {
-        let (k, v) = kv.split_once('=').context("key=value")?;
-        let p = match k {
-            "limits" => {
-                return Ok((p, match v {
-                    "strict" => LIMITS,
-                    "loose" => LOOSE,
-                    _ => anyhow::bail!("limits is strict or loose"),
-                }));
-            }
-            "share" => Params { width_share: v.parse()?, ..p },
-            "min" => Params { min_tol: v.parse()?, ..p },
-            "max" => Params { max_tol: v.parse()?, ..p },
-            "rounds" => Params { rounds: v.parse()?, ..p },
-            "smooth" => Params { smooth: v.parse()?, ..p },
-            "length" => Params { length_weight: v.parse()?, ..p },
-            "base" => Params { base: v.parse()?, ..p },
-            "snap" => Params { snap_share: v.parse()?, ..p },
-            "prune" => Params { prune: v.parse()?, ..p },
-            _ => anyhow::bail!("unknown key {k}"),
-        };
-        Ok((p, l))
-    })
-}
 
 /// Order-0 entropy in bits of a sequence of symbols.
 fn bits<K: std::hash::Hash + Eq>(xs: impl Iterator<Item = K>) -> f64 {
@@ -52,7 +26,10 @@ fn bits<K: std::hash::Hash + Eq>(xs: impl Iterator<Item = K>) -> f64 {
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let stride: usize = a.first().context("usage: refit STRIDE")?.parse()?;
-    let (p, limits) = parse(&a[1..])?;
+    let (cli::Settings { limits, params: p, cut }, unknown) = cli::parse(&a[1..])?;
+    if let Some((k, _)) = unknown.first() {
+        anyhow::bail!("unknown key {k}");
+    }
     eprintln!("{p:?} {limits:?}");
     let book = Book::open(&Book::default_root())?;
     let t = Instant::now();
@@ -63,7 +40,14 @@ fn main() -> Result<()> {
         .map(|&(scale, w)| {
             let r = Reference::new(&w.outline, scale).expect("non-empty");
             let t = Instant::now();
-            let e = encode(&w.outline, &r, &limits, &p);
+            let whole = || encode(&w.outline, &r, &limits, &p);
+            let e = match cut {
+                Some(c) => {
+                    let e = encode(&mushaf_parts::cut::letters(&w.outline, scale.0, &c), &r, &limits, &p);
+                    if e.report.passes(&limits) && e.fit.grid != Grid::Units { e } else { whole() }
+                }
+                None => whole(),
+            };
             if t.elapsed().as_secs_f32() > 5. {
                 eprintln!("slow: p{} r{} s{} {:.1?}", w.page, w.row, w.slot, t.elapsed());
             }

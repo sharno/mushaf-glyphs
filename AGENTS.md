@@ -32,6 +32,13 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 - Show visual proof of the worst cases, not only averages.
 - Results must be deterministic: two runs give identical bytes.
 
+## Running experiments
+
+- Settings are `key=value` (`src/cli.rs`): judge limits (`limits=strict|loose`, `shift=PX` up to 7, `stroke`, `stroke_abs`, `run`, `bend`), fitter parameters, and `cut=on` (letter cutting, `src/cut.rs`). `shift` is the reading-error knob: how far any edge may move, in display px.
+- `scripts/run.sh NAME FITS "PACK KEYS" "JUDGE KEYS"` packs, verifies and renders review pages into `out/runs/NAME`, and appends one line to `out/runs/summary.txt`.
+- Long runs use binaries copied to `out/bin`. On macOS, rebuilding or overwriting a binary that is running kills it.
+- `compare ARCHIVE OUT_DIR PAGE ...` renders whole pages: original | archive | difference. Use it to judge where reading starts to suffer.
+
 ## Code
 
 - Rust. One-off scripts in Go (`go run`).

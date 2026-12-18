@@ -36,7 +36,11 @@ pub const LIMITS: Limits = Limits {
 pub const LOOSE: Limits = Limits { stroke_rel: 0.15, stroke_abs_px: 0.5, ..LIMITS };
 
 /// Distances are capped here; anything at the cap is "at least this far".
-pub const FAR: f32 = 6.;
+/// It stays above the largest shift limit, so a missing part still fails.
+pub const FAR: f32 = 9.;
+/// Largest shift limit: candidates are rastered in the original's frame,
+/// which has 8 px of room around the word.
+pub const MAX_SHIFT: f32 = 7.;
 const CELL: f32 = 2.;
 /// Flattening tolerance and sample spacing, in display pixels.
 const FLAT: f32 = 0.02;
@@ -593,7 +597,7 @@ impl Reference {
         }
         let (stroke, stroke_spots) = self.strokes(&shape, limits);
         spots.extend(stroke_spots);
-        let flat = self.straight_spans(candidate, limits);
+        let flat = self.straight_spans_in(candidate, &shape, limits);
         spots.extend(flat.iter().map(|&(a, b, _)| Spot { at: (a + b) * 0.5, radius: (b - a).len() / 2. + 2. }));
         (
             Report {
@@ -722,7 +726,19 @@ impl Reference {
     /// Straight candidate segments over original bends, as (start, end,
     /// residual) in display pixels. For diagnostics.
     pub fn straight_spans(&self, candidate: &Outline, limits: &Limits) -> Vec<(Pt, Pt, f32)> {
+        self.straight_spans_in(candidate, &Shape::new(candidate, &self.frame), limits)
+    }
+    fn straight_spans_in(&self, candidate: &Outline, shape: &Shape, limits: &Limits) -> Vec<(Pt, Pt, f32)> {
         let f = &self.frame;
+        // An edge with ink on both sides along its length (where two pieces
+        // overlap) is not drawn, so it cannot flatten anything.
+        let hidden = |a: Pt, b: Pt| {
+            let n = (b - a).unit().map_or(Pt::default(), |t| t.perp() * 0.1);
+            [0.25, 0.5, 0.75].iter().all(|&t| {
+                let p = a + (b - a) * t;
+                shape.inked(p + n) && shape.inked(p - n)
+            })
+        };
         candidate
             .0
             .iter()
@@ -737,8 +753,12 @@ impl Reference {
                     Seg::Line(_) => 0.,
                     Seg::Quad(k, _) => t.cross(f.px(k) - a).abs() / 2.,
                 };
-                let trim = limits.shift_px;
-                if len < FLAT_LEN || bulge > 0.05 || len - 2. * trim < 1. {
+                // Read at the strict shift whatever the limit: a wider search
+                // finds the far side of a nearby stroke and reports a bend
+                // that is not there, so a looser limit could fail what a
+                // stricter one passes.
+                let trim = limits.shift_px.min(LIMITS.shift_px);
+                if len < FLAT_LEN || bulge > 0.05 || len - 2. * trim < 1. || hidden(a, b) {
                     return None;
                 }
                 // Same direction, not just parallel: the far side of a thin

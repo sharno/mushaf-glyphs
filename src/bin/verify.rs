@@ -1,17 +1,23 @@
 //! Reads an archive and judges every token it draws against the original
 //! page fonts: same advances, same page scale, and an outline that passes.
 //!
-//! usage: verify ARCHIVE
+//! usage: verify ARCHIVE [judge keys]
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use mushaf_parts::archive;
-use mushaf_parts::judge::{Failure, LIMITS, Reference};
+use mushaf_parts::cli;
+use mushaf_parts::judge::{Failure, Reference};
 use mushaf_parts::source::Book;
 use rayon::prelude::*;
 
 fn main() -> Result<()> {
-    let path = std::env::args().nth(1).context("usage: verify ARCHIVE")?;
-    let a = archive::unpack(&std::fs::read(&path)?)?;
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let (path, keys) = a.split_first().context("usage: verify ARCHIVE [judge keys]")?;
+    let (cli::Settings { limits, .. }, unknown) = cli::parse(keys)?;
+    if let Some((k, _)) = unknown.first() {
+        bail!("unknown key {k}");
+    }
+    let a = archive::unpack(&std::fs::read(path)?)?;
     let book = Book::open(&Book::default_root())?.pages()?;
     let checks: Vec<(u16, u8, u8, Vec<Failure>)> = book
         .par_iter()
@@ -29,7 +35,7 @@ fn main() -> Result<()> {
                     let (row, slot) = o.place();
                     ensure!(t.advance as f32 == o.advance(), "p{} r{row} s{slot}: advance differs", orig.number);
                     let r = Reference::new(o.outline(), scale).context("empty token")?;
-                    Ok((orig.number, row, slot, r.judge(&a.outline(t, scale), &LIMITS).failures(&LIMITS)))
+                    Ok((orig.number, row, slot, r.judge(&a.outline(t, scale), &limits).failures(&limits)))
                 })
                 .collect::<Result<Vec<_>>>()
         })
@@ -39,8 +45,8 @@ fn main() -> Result<()> {
         .collect();
     let failing: Vec<_> = checks.iter().filter(|c| !c.3.is_empty()).collect();
     println!(
-        "{path}: {} bytes, {} pages, {} tokens, {} library shapes; advances and scales identical; {} tokens pass, {} fail",
-        std::fs::metadata(&path)?.len(),
+        "{path} at {limits:?}: {} bytes, {} pages, {} tokens, {} library shapes; advances and scales identical; {} tokens pass, {} fail",
+        std::fs::metadata(path)?.len(),
         a.pages.len(),
         checks.len(),
         a.library.len(),

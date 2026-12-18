@@ -14,17 +14,41 @@ const SLOW: u32 = 7;
 
 /// Probability that the next bit is 0, out of `ONE`: the mean of a fast
 /// and a slow estimate, so it settles quickly and then stays precise.
+/// `seen` counts zeros and ones when a `Tally` runs over the data, to train
+/// the starting probabilities that random access needs.
 #[derive(Clone, Copy, Debug)]
 pub struct Prob {
     fast: u16,
     slow: u16,
+    seen: [u32; 2],
+    /// Bits spent on this probability when a `Cost` runs over the data.
+    spent: f64,
 }
 impl Default for Prob {
     fn default() -> Self {
-        Prob { fast: (ONE / 2) as u16, slow: (ONE / 2) as u16 }
+        Prob::starting((ONE / 2) as u16)
+    }
+}
+/// A starting probability, quantized to a byte for storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prior(pub u8);
+impl Prior {
+    fn prob(self) -> u16 {
+        (self.0 as u32 * (ONE / 256) + ONE / 512) as u16
     }
 }
 impl Prob {
+    fn starting(p: u16) -> Self {
+        Prob { fast: p, slow: p, seen: [0, 0], spent: 0. }
+    }
+    pub fn from_prior(p: Prior) -> Self {
+        Prob::starting(p.prob())
+    }
+    /// The tallied share of zeros, once at least `min` bits were seen.
+    pub fn prior(self, min: u32) -> Option<Prior> {
+        let n = self.seen[0] + self.seen[1];
+        (n >= min).then(|| Prior(((self.seen[0] as u64 * 256 / n as u64) as u32).min(255) as u8))
+    }
     fn get(self) -> u32 {
         (self.fast as u32 + self.slow as u32) / 2
     }
@@ -39,6 +63,77 @@ pub trait Coder {
     /// Codes one bit: the encoder writes `bit` and returns it, the decoder
     /// ignores it and returns what it reads.
     fn bit(&mut self, p: &mut Prob, bit: bool) -> bool;
+}
+
+/// Counts each probability's bits without writing anything.
+pub struct Tally;
+impl Coder for Tally {
+    fn bit(&mut self, p: &mut Prob, bit: bool) -> bool {
+        p.seen[bit as usize] += 1;
+        p.update(bit);
+        bit
+    }
+}
+
+/// Adapts like the encoder and adds each bit's cost to its probability,
+/// to see where the bits go.
+pub struct Cost;
+impl Coder for Cost {
+    fn bit(&mut self, p: &mut Prob, bit: bool) -> bool {
+        let zero = p.get() as f64 / ONE as f64;
+        p.spent -= if bit { 1. - zero } else { zero }.log2();
+        p.update(bit);
+        bit
+    }
+}
+impl Prob {
+    pub fn spent(self) -> f64 {
+        self.spent
+    }
+}
+
+/// Every probability of a model, in a fixed order.
+pub trait Visit {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob));
+}
+impl Visit for Prob {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        f(self)
+    }
+}
+impl<T: Visit> Visit for [T] {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        self.iter_mut().for_each(|x| x.visit(f))
+    }
+}
+impl<T: Visit, const N: usize> Visit for [T; N] {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        self.as_mut_slice().visit(f)
+    }
+}
+impl<T: Visit> Visit for Vec<T> {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        self.as_mut_slice().visit(f)
+    }
+}
+impl Visit for Uint {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        self.class.visit(f);
+        self.mant.visit(f);
+        f(&mut self.raw)
+    }
+}
+impl Visit for Int {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        f(&mut self.zero);
+        f(&mut self.sign);
+        self.mag.visit(f)
+    }
+}
+impl Visit for Flag {
+    fn visit(&mut self, f: &mut dyn FnMut(&mut Prob)) {
+        f(&mut self.0)
+    }
 }
 
 pub struct Encoder {

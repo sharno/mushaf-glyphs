@@ -4,7 +4,7 @@ One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fo
 
 ## Non-negotiables
 
-- **Random access:** any single page decodes without decoding the others. Per page is enough; single words need no index. `out/mushaf.mpa` does not meet this yet: it is one range-coded stream whose models adapt across all pages, so page 604 needs pages 1–603 decoded first. Shared data (shape library, coding tables) may be read once up front; nothing may refer to another page.
+- **Random access:** any single page decodes without decoding the others. Per page is enough; single words need no index. `out/mushaf.mpa` (MPA1) broke this: one range-coded stream whose models adapt across all pages. MPA2 (`src/archive.rs`) codes each page alone, its models starting from shared trained priors, and costs no more: 23,551,608 vs 23,577,705 bytes without sharing. Shared data (shape library, coding tables) may be read once up front; nothing may refer to another page.
 
 ## Result
 
@@ -78,6 +78,27 @@ Why it stops near 22 MB: the refitted points carry about 12 bits each and do not
 | Cheaper of the two per word (80th) | — | 20.82 MB (strokes win 61 of 900 words) |
 
 The stroke model (`src/stroke.rs`, `strokes`) draws each ink part as centre lines with a radius: one quadratic chain in (x, y, radius) per stroke, rebuilt as the union of discs along it. Centre lines come from the medial axis of a constrained Delaunay triangulation of the outline (each ink triangle's circumcircle), with short spurs pruned. [proof/strokes.png](proof/strokes.png) shows original, difference and knots. It looks right, but it is not smaller: positions alone cost 1.73M bits on the 80th-page sample, about what the whole outline refit costs (1.96M), and radii add 0.70M. Every stroke stores both ends, words average 28 strokes, and pen-cut ends and corners each become a short branch where an outline needs one corner point (9,217 of 24,993 strokes are under 4 px). The radius also needs knots where the centre is straight.
+
+## Shared shapes at an adjustable shift limit (2026-12-18)
+
+All runs are MPA2 archives with random access per page. `verify` judges every token against the original fonts with `LOOSE` stroke limits and the shift limit `shift=T` (all other checks unchanged). Fits: the loose refit (`limits=loose share=0.15 min=0.4 max=0.9`, 12,161,753 points), or the same refit of words cut into letters at their joins (`cut=on`, 12,807,213 points). Runs: `scripts/run.sh`; log in `out/runs/summary.txt`.
+
+| Run | Levels | T | Bytes | Verify |
+| --- | --- | ---: | ---: | --- |
+| base-loose-t1 | pieces ≤ 24 px ×2 | 1 px | 16,890,513 | all pass |
+| small-t2 | pieces ≤ 24 px ×2 | 2 px | 16,020,595 | all pass |
+| word-t2 | word masters, then pieces ≤ 24 px ×2 | 2 px | 14,669,173 | all pass |
+| piece-t2 | pieces of any size ×4 | 2 px | 11,764,214 | all pass |
+| piece-t2b | same, each use judged alone first; anchored right-to-left places | 2 px | 9,277,843 | all pass |
+| letter-t2 | as piece-t2b, on fits of words cut into letters | 2 px | 7,641,388 | all pass |
+
+Findings:
+
+- **Word masters (idea 1) are weak.** Drawing a repeat with its first occurrence's original shape: of 6,000 repeat pairs, 0% stay within 2 px, 3% within 4 px, 17% within 6 px (10% also pass stroke and curve checks). Occurrences are hand-tuned per page. Masters saved ≈ 0.87M points in word-t2.
+- **Pieces of any size (idea 2) win.** piece-t2: 11,856 shapes used 482,288 times; 5.49M points stay own. Point positions are 8.0 MB of the 11.76 MB; use places 1.13 MB (≈ 19 bits per use), use ids 0.53 MB.
+- **Judging each use alone first** (piece-t2b): one bad use no longer drops the good uses near it. Uses 482k → 575k, own points 5.49M → 3.93M, 11.76 → 9.28 MB. Use places barely moved with anchors (≈ 16 bits per use).
+- **Letters (idea 2, cut)** add another 17%: 25,285 shapes used 799,267 times; own points 2.19M. Now use ids (1.00 MB) and places (1.50 MB) are a third of the archive. Ids already cost their order-0 entropy (`stats`); y from the anchor is ≈ 7.8 bits per use, because a letter sits at different heights in different ligatures. Predicting y from the previous use, or x from touching letter ends, measured worse.
+- Grouping is coarse: a group admits members within T − 0.5 px, and the token judge then drops most proposals in the first round, mostly on stroke width. Extra passes recover them.
 
 ## The earlier 11.72 MB Ornaments archive under this yardstick
 
