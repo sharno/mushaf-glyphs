@@ -46,5 +46,22 @@ fn main() -> Result<()> {
     let dy = |u: &Use| u.at.y - a.library[u.id as usize].anchor.y;
     println!("y: first from anchor, then its offset from anchor less the previous one's: {:.0} bytes", entropy(tokens.iter().map(|u| dy(&u[0]))) + entropy(pairs.iter().map(|(a, b)| dy(b) - dy(a))));
     println!("y: first from anchor, then from previous y: {:.0} bytes", entropy(tokens.iter().map(|u| dy(&u[0]))) + entropy(pairs.iter().map(|(a, b)| b.at.y - a.at.y)));
+    // A shape's class: its width in 4 px steps (capped) and whether its
+    // anchor sits above, on or below the line, in 8 px bands.
+    let class = |id: u32| {
+        let (lo, hi) = spans[id as usize];
+        (((hi - lo) / 16).min(3), (a.library[id as usize].anchor.y / 32).clamp(-3, 3))
+    };
+    type Class = (i32, i32);
+    let given = |pairs: &[(Class, i32)]| entropy(pairs.iter().copied()) - entropy(pairs.iter().map(|p| p.0));
+    let ys: Vec<(Class, i32)> = tokens.iter().flat_map(|u| u.iter().map(|u| (class(u.id), dy(u)))).collect();
+    println!("y from anchor given the shape's class: {:.0} bytes", given(&ys));
+    let xs: Vec<((Class, Class), i32)> = pairs.iter().map(|(a, b)| ((class(a.id), class(b.id)), a.at.x - b.at.x)).collect();
+    println!(
+        "x steps given both shapes' classes: {:.0} bytes",
+        entropy(xs.iter().copied()) - entropy(xs.iter().map(|p| p.0))
+    );
+    let anchors: Vec<i32> = a.library.iter().map(|e| e.anchor.y).collect();
+    println!("anchor y range {:?}..{:?}", anchors.iter().min(), anchors.iter().max());
     Ok(())
 }

@@ -9,7 +9,7 @@
 //! does not stack one fit's error on another's. Each group stores a tighter
 //! fit of its leader, made once.
 
-use crate::archive::{BASE, Entry, Use};
+use crate::archive::{BASE, Entry, Step, Use};
 use crate::grid::{GridPt, Stored, StoredContour};
 use crate::outline::{Outline, Pt};
 use crate::piece;
@@ -35,6 +35,8 @@ pub struct Settings {
     /// `width_abs_px`, whichever is larger.
     pub width_rel: f32,
     pub width_abs_px: f32,
+    /// The grid shapes are placed on.
+    pub step: Step,
 }
 
 /// A token that may use the library: its original outline (contour `i`
@@ -161,8 +163,11 @@ fn items<'a>(token: usize, t: &Input<'a>, level: Level, s: &Settings, cell: f32)
     }
 }
 
-fn rounded(p: Pt) -> GridPt {
-    GridPt { x: p.x.round() as i32, y: p.y.round() as i32 }
+/// Nearest point on the placement grid to `p`, in coarse steps.
+fn snapped(p: Pt, step: Step) -> GridPt {
+    let s = step.get() as f32;
+    let on = |v: f32| ((v / s).round() * s) as i32;
+    GridPt { x: on(p.x), y: on(p.y) }
 }
 
 /// Bucket of an item by key, contour count and size, `cell` steps per
@@ -203,7 +208,7 @@ pub struct Proposal {
 
 /// Groups items by leader clustering: each item joins the nearest earlier
 /// leader of the same key and contour count whose outline lies within
-/// `near_px` both ways after aligning centroids to whole grid steps, and
+/// `near_px` both ways after aligning centroids on the placement grid, and
 /// whose mean stroke width matches; otherwise it leads a new group. Groups
 /// of one are dropped. `tight(token, contours)` fits a leader's item, in
 /// coarse grid steps from the token's origin. `inputs[i]` is None for
@@ -227,7 +232,7 @@ pub fn propose(inputs: &[Option<Input>], level: Level, s: &Settings, tight: impl
             .par_iter()
             .filter_map(|&l| {
                 let lead = &all[g.leaders[l]];
-                let shift = rounded(p.centroid - lead.centroid);
+                let shift = snapped(p.centroid - lead.centroid, s.step);
                 let d = shift.font(1.);
                 let (lo, hi) = (lead.lo + d - p.lo, lead.hi + d - p.hi);
                 let boxed = [lo.x, lo.y, hi.x, hi.y].iter().all(|v| v.abs() <= near);
@@ -251,8 +256,8 @@ pub fn propose(inputs: &[Option<Input>], level: Level, s: &Settings, tight: impl
     let mut kept: Vec<usize> = (0..leaders.len()).filter(|&l| counts[l] >= 2).collect();
     kept.sort_by_key(|&l| (std::cmp::Reverse(counts[l]), l));
     let id: HashMap<usize, u32> = kept.iter().enumerate().map(|(i, &l)| (l, i as u32)).collect();
-    // A shape's anchor is its leader's centroid, rounded.
-    let anchor = |l: usize| rounded(all[leaders[l]].centroid);
+    // A shape's anchor is its leader's centroid on the placement grid.
+    let anchor = |l: usize| snapped(all[leaders[l]].centroid, s.step);
     let library = kept
         .par_iter()
         .map(|&l| {

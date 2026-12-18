@@ -2,20 +2,21 @@
 //! shapes through the library where every affected token still passes the
 //! judge, then reads the archive back and checks it is identical.
 //!
-//! usage: pack FITS OUT [levels=word,piece|piece|word|none] [size=PX|inf] [near=PX] [judge and fitter keys]
-//! `size` is the largest piece shared (longer side).
+//! usage: pack FITS OUT [levels=word,piece|piece|word|none] [size=PX|inf] [near=PX] [place=PX] [judge and fitter keys]
+//! `size` is the largest piece shared (longer side). `place` is the grid
+//! shapes are placed on, a multiple of 0.25 px (the default).
 //! Levels run in order; a token takes uses from the first level that keeps
 //! any. `near` defaults to the shift limit less 0.5 px.
 
 use anyhow::{Context, Result, ensure};
-use mushaf_parts::archive::{self, Archive, BASE, Entry, Page, Shape, Token, Use};
+use mushaf_parts::archive::{self, Archive, BASE, Entry, Page, Shape, Step, Token, Use};
 use mushaf_parts::cache::{self, Fitted, Source as Made};
 use mushaf_parts::cut::letters;
 use mushaf_parts::cli;
 use mushaf_parts::fit::refit;
-use mushaf_parts::grid::{Grid, GridPt, StoredContour};
-use mushaf_parts::judge::{Failure, Limits, Reference, Topology};
-use mushaf_parts::outline::{Outline, Pt};
+use mushaf_parts::grid::{Grid, StoredContour};
+use mushaf_parts::judge::{Failure, Limits, Reference};
+use mushaf_parts::outline::Outline;
 use mushaf_parts::share::{self, Input, Level, Settings};
 use mushaf_parts::source::{self, Scale, Token as Source};
 use rayon::prelude::*;
@@ -60,41 +61,34 @@ fn outline(lib: &Archive, r: &Reference, t: &Token, us: &Uses) -> Outline {
 type Judged<'a> = (&'a Token, Box<dyn Fn() -> Reference + Sync + 'a>);
 
 /// New uses a token keeps alongside its `fixed` ones: all if it passes;
-/// else those that pass alone, when some do not; else, when only the
-/// combination fails, those clear of every failure spot. A topology change
-/// has no place, so then it drops them all. Also why it failed.
+/// else those that pass alone, when some do not; else, when each passes
+/// alone but not all together, the uses added one at a time, largest saving
+/// first, each kept while the token still passes. A failing token always
+/// loses a use, and the greedy set passes. Also why it failed.
 ///
-/// Judging each use alone first matters: one bad use used to drop every
-/// good use near its failure spot, most of the proposals in a word.
+/// Judging each use alone first matters: dropping every use near a failure
+/// spot dropped most good proposals along with the bad one.
 fn survivors(lib: &Archive, r: &Reference, t: &Token, fixed: &Uses, us: &Uses, limits: &Limits) -> (Uses, Vec<Failure>) {
-    let all = [fixed.as_slice(), us].concat();
-    let (report, spots) = r.judge_spots(&outline(lib, r, t, &all), limits);
-    let failures = report.failures(limits);
+    let passes = |extra: &[(Vec<usize>, Use)]| r.judge(&outline(lib, r, t, &[fixed.as_slice(), extra].concat()), limits).passes(limits);
+    let failures = r.judge(&outline(lib, r, t, &[fixed.as_slice(), us].concat()), limits).failures(limits);
     if failures.is_empty() {
         return (us.clone(), failures);
     }
-    if us.len() > 1 {
-        let alone: Uses = us
-            .par_iter()
-            .filter(|u| r.judge(&outline(lib, r, t, &[fixed.as_slice(), std::slice::from_ref(*u)].concat()), limits).passes(limits))
-            .cloned()
-            .collect();
-        if alone.len() < us.len() {
-            return (alone, failures);
-        }
-    }
-    if matches!(report.topology, Topology::Changed { .. }) || spots.is_empty() {
+    if us.len() == 1 {
         return (Vec::new(), failures);
     }
-    // Coarse grid steps to frame pixels.
-    let px = |g: GridPt| g.font(BASE) - r.frame().origin;
-    let clear = |u: &Use| {
-        let pts: Vec<Pt> = lib.library[u.id as usize].contours.iter().flatten().map(|s| px(s.at + u.at)).collect();
-        let lo = pts.iter().fold(Pt::new(f32::MAX, f32::MAX), |a, p| Pt::new(a.x.min(p.x), a.y.min(p.y)));
-        let hi = pts.iter().fold(Pt::new(f32::MIN, f32::MIN), |a, p| Pt::new(a.x.max(p.x), a.y.max(p.y)));
-        spots.iter().all(|s| (Pt::new(s.at.x.clamp(lo.x, hi.x), s.at.y.clamp(lo.y, hi.y)) - s.at).len() > s.radius)
-    };
-    (us.iter().filter(|u| clear(&u.1)).cloned().collect(), failures)
+    let alone: Uses = us.par_iter().filter(|u| passes(std::slice::from_ref(*u))).cloned().collect();
+    if alone.len() < us.len() {
+        return (alone, failures);
+    }
+    let saved = |u: &(Vec<usize>, Use)| u.0.iter().map(|&c| t.shape.own()[c].len()).sum::<usize>();
+    let mut order = us.clone();
+    order.sort_by_key(|u| std::cmp::Reverse(saved(u)));
+    let kept = order.into_iter().fold(Vec::new(), |kept: Uses, u| {
+        let more = [kept.as_slice(), std::slice::from_ref(&u)].concat();
+        if passes(&more) { more } else { kept }
+    });
+    (kept, failures)
 }
 
 fn counts(library: usize, uses: &[Uses]) -> Vec<usize> {
@@ -169,7 +163,7 @@ struct Options {
 fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
     let start = Options {
         levels: vec![Level::Piece],
-        share: Settings { max_px: 24., near_px: (limits.shift_px - 0.5).max(0.25), width_rel: limits.stroke_rel, width_abs_px: limits.stroke_abs_px },
+        share: Settings { max_px: 24., near_px: (limits.shift_px - 0.5).max(0.25), width_rel: limits.stroke_rel, width_abs_px: limits.stroke_abs_px, step: Step::FINEST },
     };
     rest.iter().try_fold(start, |o, &(k, v)| {
         Ok(match k {
@@ -187,7 +181,14 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
             },
             "size" => Options { share: Settings { max_px: if v == "inf" { f32::INFINITY } else { v.parse()? }, ..o.share }, ..o },
             "near" => Options { share: Settings { near_px: v.parse()?, ..o.share }, ..o },
-            _ => anyhow::bail!("unknown key {k}; known: levels size near {}", cli::keys().collect::<Vec<_>>().join(" ")),
+            "place" => {
+                let px: f32 = v.parse()?;
+                let steps = px / BASE;
+                ensure!(steps.fract() == 0., "place {px} px is not a whole number of {BASE} px steps");
+                let step = Step::new(steps as u32).with_context(|| format!("place {px} px must be positive"))?;
+                Options { share: Settings { step, ..o.share }, ..o }
+            }
+            _ => anyhow::bail!("unknown key {k}; known: levels size near place {}", cli::keys().collect::<Vec<_>>().join(" ")),
         })
     })
 }
@@ -235,7 +236,7 @@ fn level((library, uses): (Vec<Entry>, Vec<Uses>), level: Level, b: &Book, share
     let offset = library.len() as u32;
     let fresh: Vec<Uses> = proposal.uses.into_iter().map(|us| us.into_iter().map(|(c, u)| (c, Use { id: u.id + offset, ..u })).collect()).collect();
     let library = [library, proposal.library].concat();
-    let lib = Archive { library, pages: Vec::new() };
+    let lib = Archive { library, step: share.step, pages: Vec::new() };
     let settled = settle(&lib, b.judged, &uses, fresh, 1, &b.limits);
     let uses = uses.into_iter().zip(settled).map(|(a, b)| [a, b].concat()).collect();
     (lib.library, uses)
@@ -243,7 +244,7 @@ fn level((library, uses): (Vec<Entry>, Vec<Uses>), level: Level, b: &Book, share
 
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [fits, out, opts @ ..] = a.as_slice() else { anyhow::bail!("usage: pack FITS OUT [levels=word,piece] [size=PX|inf] [near=PX] [judge and fitter keys]") };
+    let [fits, out, opts @ ..] = a.as_slice() else { anyhow::bail!("usage: pack FITS OUT [levels=word,piece] [size=PX|inf] [near=PX] [place=PX] [judge and fitter keys]") };
     let (cli::Settings { limits, params, cut }, rest) = cli::parse(opts)?;
     let opts = options(&rest, &limits)?;
     eprintln!("{limits:?} levels {:?} {:?}", opts.levels, opts.share);
@@ -305,7 +306,7 @@ fn main() -> Result<()> {
         .zip(starts)
         .map(|(p, s)| Page { tokens: p.tokens.iter().zip(&uses[s..s + p.tokens.len()]).map(|(t, us)| with_uses(t, us)).collect(), ..p.clone() })
         .collect();
-    let built = Archive { library, pages };
+    let built = Archive { library, step: opts.share.step, pages };
     let bytes = archive::pack(&built);
     archive::costs(&built).iter().for_each(|(k, b)| eprintln!("  {k}: {:.0} bytes", b));
     let back = archive::unpack(&bytes)?;

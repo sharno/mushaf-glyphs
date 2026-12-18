@@ -15,8 +15,9 @@ use crate::source::{Scale, page_scale};
 use crate::rc::{Coder, Cost, Decoder, Encoder, Flag, Int, Prior, Prob, Tally, Uint, Visit};
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
+use std::num::NonZeroU32;
 
-const MAGIC: &[u8; 4] = b"MPA2";
+const MAGIC: &[u8; 4] = b"MPA3";
 /// A probability seen fewer times than this keeps the default start: a
 /// stored prior costs about a byte, more than a rarely used one saves.
 const PRIOR_MIN: u32 = 32;
@@ -92,13 +93,39 @@ pub struct Entry {
     pub contours: Vec<StoredContour>,
 }
 
-#[derive(Clone, Debug, Default)]
+/// The grid library shapes are placed on, in coarse steps: anchors and
+/// use places are multiples of it. Coarser costs fewer bits per use and
+/// moves each use up to half a step more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step(NonZeroU32);
+impl Step {
+    pub const FINEST: Step = Step(NonZeroU32::MIN);
+    pub fn new(steps: u32) -> Option<Step> {
+        NonZeroU32::new(steps).map(Step)
+    }
+    pub fn get(self) -> i32 {
+        self.0.get() as i32
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Archive {
     pub library: Vec<Entry>,
+    pub step: Step,
     pub pages: Vec<Page>,
 }
 
+/// The library as page coding sees it.
+#[derive(Clone, Copy)]
+struct Lib<'a> {
+    entries: &'a [Entry],
+    step: i32,
+}
+
 impl Archive {
+    fn lib(&self) -> Lib<'_> {
+        Lib { entries: &self.library, step: self.step.get() }
+    }
     /// Hifz's scale for page `number` (1-based), from the stored advances.
     pub fn scale(&self, number: u16, p: &Page) -> Scale {
         let widest = p
@@ -259,7 +286,7 @@ fn contours(c: &mut impl Coder, m: &mut Models, level: usize, src: Option<&[Stor
     .0
 }
 
-fn token(c: &mut impl Coder, m: &mut Models, lib: &[Entry], src: Option<&Token>) -> Token {
+fn token(c: &mut impl Coder, m: &mut Models, lib: Lib, src: Option<&Token>) -> Token {
     let advance = m.advance.code(c, src.map_or(0, |t| t.advance));
     let grid = src.map(|t| t.shape.grid());
     let level = if m.coarse.code(c, grid == Some(Grid::Coarse)) {
@@ -279,26 +306,28 @@ fn token(c: &mut impl Coder, m: &mut Models, lib: &[Entry], src: Option<&Token>)
 }
 
 /// Library uses, right to left as `pack` orders them: the first one's x,
-/// then each step left; each height from its shape's anchor.
-fn uses(c: &mut impl Coder, m: &mut Models, lib: &[Entry], src: Option<&[Use]>) -> Vec<Use> {
+/// then each step left; each height from its shape's anchor. All in
+/// placement steps.
+fn uses(c: &mut impl Coder, m: &mut Models, lib: Lib, src: Option<&[Use]>) -> Vec<Use> {
     let n = m.uses.code(c, src.map_or(0, |u| u.len() as u32)) as usize;
+    let s = lib.step;
     (0..n)
         .fold((Vec::new(), None::<i32>), |(mut out, last), i| {
             let u = src.map(|u| u[i]);
             let id = m.id.code(c, u.map_or(0, |u| u.id));
             let x = match last {
-                None => m.first.code(c, u.map_or(0, |u| u.at.x)),
-                Some(x0) => x0 - m.place[0].code(c, u.map_or(0, |u| x0 - u.at.x)),
+                None => s * m.first.code(c, u.map_or(0, |u| u.at.x.div_euclid(s))),
+                Some(x0) => x0 - s * m.place[0].code(c, u.map_or(0, |u| (x0 - u.at.x).div_euclid(s))),
             };
-            let y0 = lib.get(id as usize).map_or(0, |e| e.anchor.y);
-            let y = y0 + m.place[1].code(c, u.map_or(0, |u| u.at.y - y0));
+            let y0 = lib.entries.get(id as usize).map_or(0, |e| e.anchor.y);
+            let y = y0 + s * m.place[1].code(c, u.map_or(0, |u| (u.at.y - y0).div_euclid(s)));
             out.push(Use { id, at: GridPt { x, y } });
             (out, Some(x))
         })
         .0
 }
 
-fn page(c: &mut impl Coder, m: &mut Models, lib: &[Entry], src: Option<&Page>) -> Page {
+fn page(c: &mut impl Coder, m: &mut Models, lib: Lib, src: Option<&Page>) -> Page {
     let em = m.count.code(c, src.map_or(0, |p| p.em as u32)) as u16;
     let rows: Vec<u8> = (0..m.rows.code(c, src.map_or(0, |p| p.rows.len() as u32)))
         .map(|i| m.tokens.code(c, src.map_or(0, |p| p.rows[i as usize] as u32)) as u8)
@@ -308,16 +337,22 @@ fn page(c: &mut impl Coder, m: &mut Models, lib: &[Entry], src: Option<&Page>) -
     Page { em, rows, tokens }
 }
 
-fn library(c: &mut impl Coder, src: Option<&[Entry]>) -> Vec<Entry> {
+/// The placement step, then each shape: its anchor in placement steps and
+/// its contours.
+fn library(c: &mut impl Coder, src: Option<(Step, &[Entry])>) -> (Step, Vec<Entry>) {
     let mut m = Models::new();
-    let n = m.count.code(c, src.map_or(0, |l| l.len() as u32)) as usize;
-    (0..n)
+    let step = Step::FINEST.0.saturating_add(m.count.code(c, src.map_or(0, |(s, _)| s.0.get() - 1)));
+    let s = step.get() as i32;
+    let n = m.count.code(c, src.map_or(0, |(_, l)| l.len() as u32)) as usize;
+    let entries = (0..n)
         .map(|i| {
-            let e = src.map(|l| &l[i]);
-            let anchor = GridPt { x: m.start[0].code(c, e.map_or(0, |e| e.anchor.x)), y: m.start[1].code(c, e.map_or(0, |e| e.anchor.y)) };
+            let e = src.map(|(_, l)| &l[i]);
+            let mut at = |k: usize, v: fn(&Entry) -> i32| s * m.start[k].code(c, e.map_or(0, |e| v(e).div_euclid(s)));
+            let anchor = GridPt { x: at(0, |e| e.anchor.x), y: at(1, |e| e.anchor.y) };
             Entry { anchor, contours: contours(c, &mut m, 0, e.map(|e| e.contours.as_slice())) }
         })
-        .collect()
+        .collect();
+    (Step(step), entries)
 }
 
 /// Each probability's start, or None for the default.
@@ -338,7 +373,7 @@ fn priors(c: &mut impl Coder, src: Option<&[Option<Prior>]>) -> Vec<Option<Prior
 }
 
 /// Starting probabilities: each one's share over the whole book.
-fn train(lib: &[Entry], pages: &[Page]) -> Vec<Option<Prior>> {
+fn train(lib: Lib, pages: &[Page]) -> Vec<Option<Prior>> {
     let mut m = Models::new();
     pages.iter().for_each(|p| {
         page(&mut Tally, &mut m, lib, Some(p));
@@ -351,10 +386,10 @@ fn train(lib: &[Entry], pages: &[Page]) -> Vec<Option<Prior>> {
 /// Bytes each field of the pages costs, starting from the trained priors
 /// as a reader does.
 pub fn costs(a: &Archive) -> Vec<(&'static str, f64)> {
-    let start = Models::with(&train(&a.library, &a.pages));
+    let start = Models::with(&train(a.lib(), &a.pages));
     let spent = a.pages.par_iter().map(|p| {
         let mut m = start.clone();
-        page(&mut Cost, &mut m, &a.library, Some(p));
+        page(&mut Cost, &mut m, a.lib(), Some(p));
         m
     });
     let field = |m: &mut Models| -> Vec<f64> {
@@ -398,11 +433,11 @@ fn read_varint(b: &[u8]) -> Option<(usize, &[u8])> {
 /// Layout: magic, page count, byte lengths of the shared stream and of each
 /// page, then the streams.
 pub fn pack(a: &Archive) -> Vec<u8> {
-    let trained = train(&a.library, &a.pages);
+    let trained = train(a.lib(), &a.pages);
     let shared = {
         let mut e = Encoder::default();
         priors(&mut e, Some(&trained));
-        library(&mut e, Some(&a.library));
+        library(&mut e, Some((a.step, &a.library)));
         e.finish()
     };
     let start = Models::with(&trained);
@@ -411,7 +446,7 @@ pub fn pack(a: &Archive) -> Vec<u8> {
         .par_iter()
         .map(|p| {
             let mut e = Encoder::default();
-            page(&mut e, &mut start.clone(), &a.library, Some(p));
+            page(&mut e, &mut start.clone(), a.lib(), Some(p));
             e.finish()
         })
         .collect();
@@ -423,6 +458,7 @@ pub fn pack(a: &Archive) -> Vec<u8> {
 /// still coded.
 pub struct Packed<'a> {
     pub library: Vec<Entry>,
+    pub step: Step,
     start: Models,
     pages: Vec<&'a [u8]>,
 }
@@ -445,8 +481,8 @@ impl<'a> Packed<'a> {
         let (shared, pages) = streams.split_first().context("shared stream")?;
         let mut d = Decoder::new(shared);
         let start = Models::with(&priors(&mut d, None));
-        let library = library(&mut d, None);
-        Ok(Self { library, start, pages: pages.to_vec() })
+        let (step, library) = library(&mut d, None);
+        Ok(Self { library, step, start, pages: pages.to_vec() })
     }
     pub fn pages(&self) -> usize {
         self.pages.len()
@@ -454,7 +490,7 @@ impl<'a> Packed<'a> {
     /// Decodes page `i` (0-based) alone.
     pub fn page(&self, i: usize) -> Result<Page> {
         let bytes = self.pages.get(i).with_context(|| format!("no page {}", i + 1))?;
-        let p = page(&mut Decoder::new(bytes), &mut self.start.clone(), &self.library, None);
+        let p = page(&mut Decoder::new(bytes), &mut self.start.clone(), Lib { entries: &self.library, step: self.step.get() }, None);
         let bad = p.tokens.iter().flat_map(|t| t.shape.uses()).any(|u| u.id as usize >= self.library.len());
         ensure!(!bad, "page {}: a token uses a library shape that does not exist", i + 1);
         Ok(p)
@@ -465,7 +501,7 @@ pub fn unpack(bytes: &[u8]) -> Result<Archive> {
     let p = Packed::open(bytes)?;
     ensure!(p.pages() == crate::source::PAGES as usize, "archive has {} pages", p.pages());
     let pages = (0..p.pages()).into_par_iter().map(|i| p.page(i)).collect::<Result<_>>()?;
-    Ok(Archive { library: p.library, pages })
+    Ok(Archive { library: p.library, step: p.step, pages })
 }
 
 #[cfg(test)]
@@ -483,6 +519,7 @@ mod tests {
                 Entry { anchor: GridPt { x: 3, y: 9 }, contours: vec![square(0, 0, 4)] },
                 Entry { anchor: GridPt { x: -2, y: 1 }, contours: vec![square(1, 1, 3), square(5, 5, 2)] },
             ],
+            step: Step::FINEST,
             pages,
         }
     }
@@ -504,5 +541,35 @@ mod tests {
         // Each page alone, in reverse order, without decoding the others.
         (0..a.pages.len()).rev().for_each(|i| assert_eq!(p.page(i).expect("decodes"), a.pages[i]));
         assert!(p.page(a.pages.len()).is_err());
+    }
+
+    #[test]
+    fn coarser_places_round_trip() {
+        let on = |v: i32| 3 * v.div_euclid(3);
+        let a = book();
+        let snap = |u: &Use| Use { at: GridPt { x: on(u.at.x), y: on(u.at.y) }, ..*u };
+        let a = Archive {
+            library: a.library.iter().map(|e| Entry { anchor: GridPt { x: on(e.anchor.x), y: on(e.anchor.y) }, ..e.clone() }).collect(),
+            step: Step::new(3).expect("non-zero"),
+            pages: a
+                .pages
+                .iter()
+                .map(|p| Page {
+                    tokens: p
+                        .tokens
+                        .iter()
+                        .map(|t| match &t.shape {
+                            Shape::Coarse { own, uses } => Token { shape: Shape::Coarse { own: own.clone(), uses: uses.iter().map(snap).collect() }, ..t.clone() },
+                            _ => t.clone(),
+                        })
+                        .collect(),
+                    ..p.clone()
+                })
+                .collect(),
+        };
+        let bytes = pack(&a);
+        let p = Packed::open(&bytes).expect("opens");
+        let pages: Vec<Page> = (0..p.pages()).map(|i| p.page(i).expect("decodes")).collect();
+        assert_eq!((p.step, p.library, pages), (a.step, a.library, a.pages));
     }
 }

@@ -91,6 +91,11 @@ All runs are MPA2 archives with random access per page. `verify` judges every to
 | piece-t2 | pieces of any size ×4 | 2 px | 11,764,214 | all pass |
 | piece-t2b | same, each use judged alone first; anchored right-to-left places | 2 px | 9,277,843 | all pass |
 | letter-t2 | as piece-t2b, on fits of words cut into letters | 2 px | 7,641,388 | all pass |
+| combo-t2 | word masters, then letters as letter-t2 | 2 px | 7,685,255 | all pass |
+| letter-t4 | as letter-t2 | 4 px | 6,185,998 | all pass |
+| combo-t4 | as combo-t2 | 4 px | 6,481,032 | all pass |
+| letter-t6 | as letter-t2 (groups within 5.5 px) | 6 px | 6,695,925 | 1 fails (pack bug, fixed) |
+| letter-t6-n3.5 | as letter-t2, groups within 3.5 px | 6 px | 5,763,447 | all pass |
 
 Findings:
 
@@ -98,6 +103,9 @@ Findings:
 - **Pieces of any size (idea 2) win.** piece-t2: 11,856 shapes used 482,288 times; 5.49M points stay own. Point positions are 8.0 MB of the 11.76 MB; use places 1.13 MB (≈ 19 bits per use), use ids 0.53 MB.
 - **Judging each use alone first** (piece-t2b): one bad use no longer drops the good uses near it. Uses 482k → 575k, own points 5.49M → 3.93M, 11.76 → 9.28 MB. Use places barely moved with anchors (≈ 16 bits per use).
 - **Letters (idea 2, cut)** add another 17%: 25,285 shapes used 799,267 times; own points 2.19M. Now use ids (1.00 MB) and places (1.50 MB) are a third of the archive. Ids already cost their order-0 entropy (`stats`); y from the anchor is ≈ 7.8 bits per use, because a letter sits at different heights in different ligatures. Predicting y from the previous use, or x from touching letter ends, measured worse.
+- **Combination (idea 3)** loses to letters alone: +0.6% at 2 px, +4.8% at 4 px. Word masters claim words (6,422 at 2 px) whose letters share more cheaply, and the higher the limit, the more they claim.
+- **Grouping must not follow the limit up.** Groups admit members within T − 0.5 px. At T = 6 that is too coarse: half the proposals fail stroke width or topology, and letter-t6 is larger than letter-t4.
+- A pack bug let one failing token through at T = 6: when no use lay near the failure spots, none was dropped, and settling took that as done. A failing token now always loses a use.
 - Grouping is coarse: a group admits members within T − 0.5 px, and the token judge then drops most proposals in the first round, mostly on stroke width. Extra passes recover them.
 
 ## The earlier 11.72 MB Ornaments archive under this yardstick
