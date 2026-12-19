@@ -22,10 +22,16 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 | Stroke width, 3 failing samples in a row fail | max(10%, 0.25 px) | max(15%, 0.5 px) |
 | Straight segment ≥ 3 px over an original bend | bend ≤ 0.3 px | bend ≤ 0.3 px |
 | Dots, marks, openings | same set | same set |
+| Letter joins: no crack, edge step within `join` px (off unless set) | — | — |
 
 `LOOSE` follows the user's "minute stroke-width differences are fine".
 
-**Accepted target (user, 2026-12-18):** `LOOSE` with `shift=2`. The user reviewed the 2 px archive (letters shared, 7.52 MB) against the original and called it amazing. Larger shifts showed join notches (4 px) and wobbling baselines (6 px). Build on `limits=loose shift=2`; going past 2 px needs the user's approval and a join check.
+**Accepted target (user, 2026-12-19):** `preset=faithful`: `LOOSE`, `shift=1`, `join=0.25`, own fits refitted at the same keys (15,934,699 bytes). On a phone at full width the 2 px archive showed cracked and stepped joins and wobbly long curves; the earlier 2 px acceptance (2026-12-18) was judged on shrunk desktop images. What the user reads: letter bodies' long curves, elongations and the joins between letters. Dots, hamzas and small marks may ripple or drift. Loosening any limit on letter bodies or joins needs the user's approval.
+
+## Judge on the device
+
+- Judge visual results at the size readers see them: a phone shows a 1,200 px row at about full size. Images shrunk to fit a desktop window hide 1–2 px flaws.
+- Show the worst-scoring tokens in the conversation (`inspect PAGE ROW SLOT ARCHIVE PNG`), letter bodies first. Do not push files to the user's phone.
 
 ## How to report
 
@@ -36,7 +42,9 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 
 ## Running experiments
 
-- Settings are `key=value` (`src/cli.rs`): judge limits (`limits=strict|loose`, `shift=PX` up to 7, `stroke`, `stroke_abs`, `run`, `bend`), fitter parameters, and `cut=on` (letter cutting, `src/cut.rs`). `shift` is the reading-error knob: how far any edge may move, in display px.
+- Settings are `key=value` (`src/cli.rs`): judge limits (`limits=strict|loose`, `shift=PX` up to 7, `mark_shift`, `join`, `wobble`, `stroke`, `stroke_abs`, `run`, `bend`), fitter parameters, `cut=on` (letter cutting, `src/cut.rs`), and `preset=NAME` / `fit=NAME` (`PRESETS`). `shift` is the reading-error knob: how far any letter-body edge may move, in display px.
+- A join limit needs own fits refitted under it (`encode ... join=PX`); fits made without it fail at seams.
+- `verify` prints join-step and wobble quantiles and the worst tokens. Wobble still reads rounded tips of larger marks as ripples, so it is a measure, not a limit.
 - `scripts/run.sh NAME FITS "PACK KEYS" "JUDGE KEYS"` packs, verifies and renders review pages into `out/runs/NAME`, and appends one line to `out/runs/summary.txt`. `BIN=out/binN` picks the binaries.
 - `pack` keys: `levels`, `size`, `near` (grouping distance; default T − 0.5 px, but keep it at or below 3.5 px: coarser groups fail stroke and topology and the archive grows), `place` (placement grid, px).
 - A full pack takes 25–45 min on 16 cores. Runs over 2 hours go through `nohup`, since background shell tasks stop at 2 hours.

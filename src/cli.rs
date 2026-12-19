@@ -17,21 +17,35 @@ pub const DEFAULT: Settings = Settings { limits: LIMITS, params: PARAMS, cut: No
 
 type Set = fn(Settings, &str) -> Result<Settings>;
 
-/// Named settings for building an archive, as the keys they stand for. All
-/// share one fit cache, made at `faithful`. Sizes and what the user saw are
-/// in README.md.
-pub const PRESETS: &[(&str, &str)] = &[
-    ("faithful", "limits=loose share=0.15 min=0.4 max=0.9 cut=on shift=1 join=0.5"),
-    ("balanced", "limits=loose share=0.15 min=0.4 max=0.9 cut=on shift=2 join=0.5"),
-    ("small", "limits=loose share=0.15 min=0.4 max=0.9 cut=on shift=2 join=0.5 stroke_abs=1 run=6"),
+/// A named way to build an archive: the keys its fit cache is made with
+/// (`encode fit=NAME`) and the keys it is packed and verified at
+/// (`pack`/`verify preset=NAME`). Sizes and what each looks like are in
+/// README.md; builds are deterministic, so a preset rebuilds its measured
+/// archive byte for byte.
+pub struct Preset {
+    pub name: &'static str,
+    pub fit: &'static str,
+    pub pack: &'static str,
+}
+const BASE: &str = "limits=loose share=0.15 min=0.4 max=0.9 cut=on";
+pub const PRESETS: &[Preset] = &[
+    // Accepted by the user (2026-12-19), judged on a phone at full width.
+    Preset { name: "faithful", fit: "shift=1 join=0.25", pack: "shift=1 join=0.25" },
+    Preset { name: "compact", fit: "shift=1 join=0.5", pack: "shift=1 join=0.5" },
+    Preset { name: "small", fit: "shift=1 join=0.5", pack: "shift=2 join=0.5" },
+    Preset { name: "smallest", fit: "shift=1 join=0.5", pack: "shift=2 join=0.5 stroke_abs=1 run=6" },
 ];
 
+/// `keys` of the preset named `v` after `BASE`, applied on top of `s`.
+fn preset(s: Settings, v: &str, keys: fn(&Preset) -> &'static str) -> Result<Settings> {
+    let p = PRESETS.iter().find(|p| p.name == v).with_context(|| format!("presets: {}", PRESETS.iter().map(|p| p.name).collect::<Vec<_>>().join(" ")))?;
+    let keys: Vec<String> = BASE.split(' ').chain(keys(p).split(' ')).map(String::from).collect();
+    apply(s, &keys)
+}
+
 const KEYS: &[(&str, Set)] = &[
-    ("preset", |s, v| {
-        let (_, keys) = PRESETS.iter().find(|p| p.0 == v).with_context(|| format!("presets: {}", PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(" ")))?;
-        let keys: Vec<String> = keys.split(' ').map(String::from).collect();
-        apply(s, &keys)
-    }),
+    ("preset", |s, v| preset(s, v, |p| p.pack)),
+    ("fit", |s, v| preset(s, v, |p| p.fit)),
     ("limits", |s, v| {
         let limits = match v {
             "strict" => LIMITS,
@@ -137,11 +151,13 @@ mod tests {
 
     #[test]
     fn every_preset_is_its_keys() {
-        PRESETS.iter().for_each(|(name, keys)| {
-            let (named, listed) = (args(&format!("preset={name}")), args(keys));
-            let (by_name, by_keys) = (parse(&named).unwrap(), parse(&listed).unwrap());
-            assert_eq!(format!("{:?}", by_name.0), format!("{:?}", by_keys.0), "{name}");
-            assert!(by_name.1.is_empty() && by_keys.1.is_empty(), "{name}");
+        PRESETS.iter().for_each(|p| {
+            [(format!("preset={}", p.name), p.pack), (format!("fit={}", p.name), p.fit)].into_iter().for_each(|(named, keys)| {
+                let (named, listed) = (args(&named), args(&format!("{BASE} {keys}")));
+                let (by_name, by_keys) = (parse(&named).unwrap(), parse(&listed).unwrap());
+                assert_eq!(format!("{:?}", by_name.0), format!("{:?}", by_keys.0), "{}", p.name);
+                assert!(by_name.1.is_empty() && by_keys.1.is_empty(), "{}", p.name);
+            });
         });
     }
 

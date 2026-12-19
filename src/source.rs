@@ -124,9 +124,11 @@ impl Book {
         ensure!(root.join("pages/1.json").exists(), "no Hifz book at {root:?}");
         Ok(Self(root.to_owned()))
     }
+    /// `$MUSHAF_BOOK`, else Hifz's generated book next to this repo's
+    /// author's checkout.
     pub fn default_root() -> PathBuf {
-        PathBuf::from(std::env::var("HOME").unwrap_or_default())
-            .join("hifz/build/generated/book")
+        std::env::var_os("MUSHAF_BOOK")
+            .map_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("hifz/build/generated/book"), PathBuf::from)
     }
 
     pub fn page(&self, number: u16) -> Result<Page> {

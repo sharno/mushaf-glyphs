@@ -14,10 +14,32 @@ One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fo
 | Archive, exact original points (lossless) | 93,684,007 | 1.04× |
 | Archive, refitted outlines | 23,577,705 | 4.15× |
 | Archive, refitted + shared shape library (`out/mushaf.mpa`) | 22,063,951 | 4.43× |
-| **Letters shared, loose stroke limits, 2 px shift** (`out/runs/centres-t2`; the accepted target) | **7,462,476** | **13.1×** |
-| Same at 6 px shift, 1 px placement (`out/runs/letter-t6g-n3.5-p1`) | 4,433,104 | 22.0× |
+| **Letters shared, 1 px shift, joins within 0.25 px** (`preset=faithful`; the accepted target) | **15,934,699** | **6.1×** |
+| Same, joins within 0.5 px (`preset=compact`) | 13,830,425 | 7.1× |
+| 2 px shift, joins within 0.5 px (`preset=small`) | 8,429,989 | 11.6× |
+| 2 px shift, no join check (accepted until 2026-12-19) | 7,462,476 | 13.1× |
+| 6 px shift, 1 px placement, no join check (`out/runs/letter-t6g-n3.5-p1`) | 4,433,104 | 22.0× |
 
-`verify` decodes each archive and judges all 83,669 tokens against the original fonts at its limits: all pass. The first three rows use strict limits; the last two the loose stroke limits and a larger shift limit (see below). Advances and page scales come back identical. The page JSON stays as it is (text, locations, row kinds); the archive holds each token's advance and outline, matched to the JSON by order.
+`verify` decodes each archive and judges all 83,669 tokens against the original fonts at its limits: all pass. The first three rows use strict limits; the rest the loose stroke limits, a shift limit and, where named, the join check (see below). Advances and page scales come back identical. The page JSON stays as it is (text, locations, row kinds); the archive holds each token's advance and outline, matched to the JSON by order.
+
+## Building an archive
+
+This repository holds code only. The QPC V2 page fonts belong to the King Fahd Glorious Quran Printing Complex, and archives built from them are derived from those fonts, so none are published here. Build one from your own copy:
+
+```sh
+MUSHAF_BOOK=DIR scripts/build.sh faithful out/faithful.mpa
+```
+
+`DIR` holds Hifz's generated book: `pages/N.json` (rows of tokens with their glyph codes) and `pages/N.woff2` (the page's QPC V2 font) for N = 1..604. `build.sh` refits every token (10–20 minutes on 16 cores), packs, and verifies every token against the fonts. Builds are deterministic.
+
+| Preset | Shift: letters | Joins | Stroke check | Bytes | vs fonts |
+| --- | --- | --- | --- | ---: | ---: |
+| `faithful` (accepted) | 1 px | 0.25 px | max(15%, 0.5 px), 3 samples | 15,934,699 | 6.1× |
+| `compact` | 1 px | 0.5 px | same | 13,830,425 | 7.1× |
+| `small` | 2 px | 0.5 px | same | 8,429,989 | 11.6× |
+| `smallest` | 2 px | 0.5 px | max(15%, 1 px), 6 samples | 7,640,300 | 12.8× |
+
+On a phone at full width, `faithful` reads like the original. `compact` shows small teeth where letters join. `small` and `smallest` keep joins clean but long curves wobble visibly (median ripple 0.49 px against 0.23 px). The keys behind each preset are in `src/cli.rs` (`PRESETS`).
 
 ## The yardstick (`src/judge.rs`)
 
@@ -29,10 +51,13 @@ A token passes when all of these hold:
 | Stroke width at every 1 px along the original's strokes | within max(10%, 0.25 px); 3 failing samples in a row fail |
 | Straight candidate segment ≥ 3 px over an original bend | bend ≤ 0.3 px |
 | Dots, marks and openings | same set, paired one to one |
+| Letter joins (`join=PX`, off by default) | no crack; edge step across each cut within the limit beyond the original's |
+
+`mark_shift=PX` gives dots, marks and small openings (contours under 12 px) their own shift limit. `verify` also reports wobble: how much rougher a letter body's edge is than the original's against a local parabola over 6 px. It is a measure only; it still reads rounded tips of larger marks as ripples.
 
 Gaps and openings under 0.5 px are closed on both sides before counting parts, and slivers under 1 px² are ignored. Both are invisible at display size, and keeping them made the result depend on raster phase.
 
-`cargo test --release` runs 15 synthetic judge cases with known answers and a range-coder round trip. `selftest` runs the judge over all words with known edits:
+`cargo test --release` runs 21 synthetic judge cases with known answers and a range-coder round trip. `selftest` runs the judge over all words with known edits:
 
 | Edit | Should | Passes |
 | --- | --- | ---: |
@@ -148,15 +173,42 @@ Findings:
 
 `pack rejects=DIR` judges every first-pass use alone in its word and draws uses that fail one check only. At 2 px, 111,470 uses fail on stroke width alone and 13,234 on a straightened curve alone. In the sampled sheets ([proof/rejects](proof/rejects)) the original and the candidate look the same at display size and at 3×. Some stroke failures report 2.7–3.7 px width changes where nothing visible moved: the width ray likely crosses into a nearby mark.
 
-Experiments, not the accepted settings (accepted: `LOOSE`, `shift=2`):
+Experiments, not the accepted settings (accepted at the time: `LOOSE`, `shift=2`):
 
 | Run | Judge change | Bytes | Verify (at its limits) |
 | --- | --- | ---: | --- |
-| centres-t2 (accepted) | — | 7,462,476 | all pass |
+| centres-t2 (accepted then) | — | 7,462,476 | all pass |
 | relax-stroke-t2 | stroke fails after 6 samples (was 3) over max(15%, 1 px) (was 0.5 px) | 6,644,471 | all pass |
 | relax-both-t2 | and a straight segment may cover a 0.6 px bend (was 0.3 px) | 6,556,547 | all pass |
 
 Against the accepted checks, 60,165 relax-stroke-t2 tokens fail, all on stroke. [proof/relax-stroke/zoom-450.png](proof/relax-stroke/zoom-450.png) shows a row at 2×: original, accepted, relax-stroke-t2. [proof/relax-stroke/page-450.png](proof/relax-stroke/page-450.png) is the same at display size; `words-*.png` show 30 of the 60,165 tokens at 10×.
+
+## Joins and wobble on a phone (2026-12-19)
+
+On a phone at full width (1080 px, held close), the 2 px archive showed uneven joins where letters were cut apart, and wobbly long curves. The shift limit holds each piece alone, so two neighbouring letters could each move 2 px in opposite directions. Proof images shrunk to fit a desktop window had hidden this.
+
+**The join check** reads every connection `cut::letters` cuts, along eight columns within 0.44 px of the cut. A column with no candidate ink where the original has ink is a crack (a hairline gap too thin for the topology check). Otherwise, the top and bottom edges just before and after the cut are matched to the candidate's nearest edge of the same kind within 3 px. The step between them may differ from the original's by `join` px. Edges that are not flatter than 45° for 1.5 px either side are not read: where a connection meets a stem, a sideways move the shift check allows reads as a large vertical step. Columns count each edge on the half-open range `[min x, max x)`, so a column through a fit's grid point counts every crossing once.
+
+Joins and wobble on letter bodies, by archive (all pass their own limits):
+
+| Archive | Bytes | Cracks | Join step p50 / p99 | Wobble p50 / p90 |
+| --- | ---: | ---: | --- | --- |
+| own fits only (`levels=none`) | 21,763,399 | 0 | 0.21 / 0.60 px | 0.17 / 0.42 px |
+| letter-t2g (early 2 px) | 7,518,382 | 5,678 | 0.81 / 1.92 px | 0.61 / 1.21 px |
+| centres-t2 (2 px) | 7,462,476 | 4,889 | 0.77 / 1.86 px | 0.59 / 1.12 px |
+| join-t2 (2 px, join 0.5) | 8,429,989 | 0 | 0.36 / 0.50 px | 0.49 / 1.07 px |
+| join-t2-relax (as join-t2, stroke check loosened) | 7,640,300 | 0 | 0.37 / 0.50 px | 0.54 / 1.09 px |
+| join-t1 (1 px, join 0.5) | 13,830,425 | 0 | 0.32 / 0.50 px | 0.25 / 0.74 px |
+| **join0.25-t1 (1 px, join 0.25, accepted)** | **15,934,699** | **0** | **0.20 / 0.25 px** | **0.23 / 0.71 px** |
+| marks2-t1-j0.25 (as join0.25-t1, marks 2 px) | 16,385,171 | 0 | 0.19 / 0.25 px | 0.24 / 0.72 px |
+
+- Own fits are refitted under the same join limit before packing (`encode ... join=PX`): at 0.25 px, 13.54M points (+5.7%), 59 tokens keep their uncut originals.
+- Wobble on letter bodies doubles from 1 px to 2 px whatever the join limit: the shift limit drives it.
+- Letting marks move 2 px made the archive larger: marks are already cheap (refit points 13.53M vs 13.54M), and grouping them within 1.5 px made coarser groups that failed more (505k uses vs 542k).
+- At 9× ([proof/join/joins-226.png](proof/join/joins-226.png) is 4×: original, 2 px, 2 px with join 0.5), join 0.5 still left visible teeth on the baseline; join 0.25 removed them.
+- Worst tokens of the accepted archive ([proof/worst-t1-j0.25](proof/worst-t1-j0.25)): `joins.png` (steps at the 0.25 px limit), `wobble.png` and `bodies.png` (largest ripple). The rings land on marks and pen-cut tips; long curves and joins read like the original.
+
+`scripts/phone.sh OUT WIDTH "PAGES" NAME=ARCHIVE ...` renders whole pages at a device's width to compare on the device itself. `inspect PAGE ROW SLOT ARCHIVE PNG` draws one token with failing joins and ripples ringed.
 
 ## The earlier 11.72 MB Ornaments archive under this yardstick
 
@@ -193,4 +245,4 @@ Diagnostics: `refit STRIDE [key=value]` tries fitter settings on every STRIDE-th
 
 The review words (`proof/archive/review.txt`) are picked by fixed rules: most frequent texts, most marks, longest kashida, most glyphs, thinnest strokes, smallest dots and four evenly spaced words. Each sheet row shows original, decoded, difference (red original only, blue decoded only) and stored points.
 
-Not yet done: a reader in Hifz itself. `archive::unpack` and `Archive::outline` are the decoder it would call.
+Not yet done: a reader in Hifz itself; a wobble check that ignores rounded tips, to use as a limit. `archive::unpack` and `Archive::outline` are the decoder it would call.
