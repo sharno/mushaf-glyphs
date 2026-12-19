@@ -144,6 +144,20 @@ Findings:
 - Judging a piece alone is stricter than judging it in its word: the cut seams are visible alone and hidden in the word. It rejected good uses.
 - Wider gathering shares more small pieces and fewer large ones: own points rose from 2.11M to 2.31M.
 
+## Are the stroke and curve checks stricter than the eye? (2026-12-19)
+
+`pack rejects=DIR` judges every first-pass use alone in its word and draws uses that fail one check only. At 2 px, 111,470 uses fail on stroke width alone and 13,234 on a straightened curve alone. In the sampled sheets ([proof/rejects](proof/rejects)) the original and the candidate look the same at display size and at 3×. Some stroke failures report 2.7–3.7 px width changes where nothing visible moved: the width ray likely crosses into a nearby mark.
+
+Experiments, not the accepted settings (accepted: `LOOSE`, `shift=2`):
+
+| Run | Judge change | Bytes | Verify (at its limits) |
+| --- | --- | ---: | --- |
+| centres-t2 (accepted) | — | 7,462,476 | all pass |
+| relax-stroke-t2 | stroke fails after 6 samples (was 3) over max(15%, 1 px) (was 0.5 px) | 6,644,471 | all pass |
+| relax-both-t2 | and a straight segment may cover a 0.6 px bend (was 0.3 px) | 6,556,547 | all pass |
+
+Against the accepted checks, 60,165 relax-stroke-t2 tokens fail, all on stroke. [proof/relax-stroke/zoom-450.png](proof/relax-stroke/zoom-450.png) shows a row at 2×: original, accepted, relax-stroke-t2. [proof/relax-stroke/page-450.png](proof/relax-stroke/page-450.png) is the same at display size; `words-*.png` show 30 of the 60,165 tokens at 10×.
+
 ## The earlier 11.72 MB Ornaments archive under this yardstick
 
 `astra ARCHIVE` decodes a QGR3 archive with `reader/` and judges every word against the original fonts. Ornaments (`mushaf-ornaments.qpc`, 11,719,465 bytes, not in this repo) has identical word bounds and every edge within 0.55 px, but 77,211 of 77,433 words fail:

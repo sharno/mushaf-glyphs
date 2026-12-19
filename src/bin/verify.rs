@@ -53,7 +53,9 @@ fn main() -> Result<()> {
         checks.len() - failing.len(),
         failing.len()
     );
-    failing.iter().take(20).for_each(|(p, r, s, f)| println!("  p{p} r{r} s{s}: {f:?}"));
+    // Up to 30, spread over the book.
+    let every = failing.len().div_ceil(30).max(1);
+    failing.iter().step_by(every).for_each(|(p, r, s, f)| println!("  p{p} r{r} s{s}: {f:?}"));
     ensure!(failing.is_empty(), "some tokens fail the judge");
     Ok(())
 }
