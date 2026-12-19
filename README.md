@@ -14,7 +14,7 @@ One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fo
 | Archive, exact original points (lossless) | 93,684,007 | 1.04× |
 | Archive, refitted outlines | 23,577,705 | 4.15× |
 | Archive, refitted + shared shape library (`out/mushaf.mpa`) | 22,063,951 | 4.43× |
-| **Letters shared, loose stroke limits, 2 px shift** (`out/runs/letter-t2g`; the accepted target) | **7,518,382** | **13.0×** |
+| **Letters shared, loose stroke limits, 2 px shift** (`out/runs/centres-t2`; the accepted target) | **7,462,476** | **13.1×** |
 | Same at 6 px shift, 1 px placement (`out/runs/letter-t6g-n3.5-p1`) | 4,433,104 | 22.0× |
 
 `verify` decodes each archive and judges all 83,669 tokens against the original fonts at its limits: all pass. The first three rows use strict limits; the last two the loose stroke limits and a larger shift limit (see below). Advances and page scales come back identical. The page JSON stays as it is (text, locations, row kinds); the archive holds each token's advance and outline, matched to the JSON by order.
@@ -126,6 +126,23 @@ Findings:
 - **Greedy settling** (`-g` runs): when each use passes alone but not all together, add them one at a time, largest saving first, keeping each that still passes. Replaces dropping uses near failure spots. −1.6% at 2 px, −17% at 6 px.
 - **Where reading changes:** [proof/shift/page-450.png](proof/shift/page-450.png) (also `page-3.png`, `page-226.png`) stacks the top three rows of a page: original, then 2 px (letter-t2g), 4 px (letter-t4), 6 px (letter-t6g-n3.5). At 2 px they look the same at display size. At 6 px baselines wobble and dots and marks drift visibly, though every word still reads. Zoomed 2× ([proof/shift/joins-226.png](proof/shift/joins-226.png): original, 2 px, 4 px), 4 px shows small notches where neighbouring letters meet at slightly different heights. The judge misses them: a notch is shorter than the 3-sample stroke run. A join check (neighbouring pieces keep their original relative offset within a fraction of a pixel) would stop them.
 - **Placement grid** (`place=PX`, MPA3): anchors and use places on a coarser grid cost fewer bits per use and move each use up to half a step more. At 6 px: 0.5 px grid −2.7%, 1 px grid −7.5% (use places 1.55 → 1.13 MB). Zoomed 2× ([proof/shift/place-450.png](proof/shift/place-450.png): original, 6 px on 0.25 px, 6 px on 1 px), the coarser grid looks no worse than the 6 px limit already does.
+
+## Better grouping at 2 px (2026-12-19)
+
+`pack audit=ARCHIVE` lists where a finished archive's own points sit. In letter-t2g, 2.14M own points: 0.73M in pieces the first pass proposed and then lost, 1.41M in pieces it never grouped. With groups gathered within 2.5 px, 1.54M (72%) have a similar piece. That suggested ≈ 15% from better grouping. It did not hold:
+
+| Run | Change from letter-t2g | Bytes | Verify |
+| --- | --- | ---: | --- |
+| centre-t2 | each group stores its most central member (most members within 1.5 px, then smallest worst distance) | 7,469,310 | all pass |
+| check-t2 | centre-t2, and each member's piece judged alone before proposing | 7,600,640 | all pass |
+| centre-t2-g2.5 | groups gathered within 2.5 px, one centre each, members within 1.5 px of it | 8,395,017 | all pass |
+| centres-t2-g2.5 | gathered within 2.5 px, split around as many centres as needed | 7,615,024 | all pass |
+| **centres-t2** | **groups within 1.5 px, split around as many centres as needed (kept)** | **7,462,476** | **all pass** |
+
+- Centring and splitting save 0.75% (centres-t2, now the default). Wider gathering (`gather`, removed) lost every time.
+- Centring alone saves 0.65%. Most rejected uses fail stroke width, straightened curves or topology in the word, not the shift limit. A more central shape only helps shift.
+- Judging a piece alone is stricter than judging it in its word: the cut seams are visible alone and hidden in the word. It rejected good uses.
+- Wider gathering shares more small pieces and fewer large ones: own points rose from 2.11M to 2.31M.
 
 ## The earlier 11.72 MB Ornaments archive under this yardstick
 

@@ -7,7 +7,7 @@
 //!
 //! Items are grouped by their original outlines, not their fits, so a reuse
 //! does not stack one fit's error on another's. Each group stores a tighter
-//! fit of its leader, made once.
+//! fit of its most central member, made once.
 
 use crate::archive::{BASE, Entry, Step, Use};
 use crate::grid::{GridPt, Stored, StoredContour};
@@ -28,8 +28,8 @@ pub enum Level {
 pub struct Settings {
     /// Pieces whose larger side is at most this, px, may be shared.
     pub max_px: f32,
-    /// Largest distance between two original items in one group, px, both
-    /// ways (Hausdorff), after moving one onto the other.
+    /// Largest distance from a group's centre to a member, px, both ways
+    /// (Hausdorff), after moving one onto the other.
     pub near_px: f32,
     /// Largest mean stroke width change within a group: this fraction or
     /// `width_abs_px`, whichever is larger.
@@ -200,20 +200,88 @@ impl<'a> Groups<'a> {
     }
 }
 
+/// Sample size for picking a group's centre: candidates, and members each
+/// candidate is scored on.
+const CANDIDATES: usize = 16;
+const SCORED: usize = 32;
+
+/// Up to `n` of `xs`, evenly spaced, so the choice is deterministic.
+fn spread(xs: &[usize], n: usize) -> Vec<usize> {
+    if xs.len() <= n { xs.to_vec() } else { (0..n).map(|k| xs[k * xs.len() / n]).collect() }
+}
+
+/// Distance from item `a` to item `b`, both ways, when within `bound` and
+/// of matching stroke width; with the grid offset that moves `a` onto `b`.
+fn distance(a: &Item, b: &Item, bound: f32, s: &Settings) -> Option<(f32, GridPt)> {
+    let width_ok = (a.width - b.width).abs() <= (s.width_rel * a.width.max(b.width)).max(s.width_abs_px);
+    let shift = snapped(b.centroid - a.centroid, s.step);
+    let d = shift.font(1.);
+    let (lo, hi) = (a.lo + d - b.lo, a.hi + d - b.hi);
+    let boxed = [lo.x, lo.y, hi.x, hi.y].iter().all(|v| v.abs() <= bound);
+    if !boxed || !width_ok {
+        return None;
+    }
+    let there = b.cloud.reach(&a.cloud, d * -1., bound)?;
+    let back = a.cloud.reach(&b.cloud, d, bound)?;
+    Some((there.max(back), shift))
+}
+
+/// A gathered group's centre: the sampled member that has the most sampled
+/// members within `near`, then the smallest largest distance to them, then
+/// the earliest; and the members within `near` of it with their offsets
+/// from it. The distance tie-break matters: the first member already
+/// reaches every member it gathered.
+fn centre(all: &[Item], group: &[usize], near: f32, s: &Settings) -> (usize, Vec<(usize, GridPt)>) {
+    let scored = spread(group, SCORED);
+    let score = |c: usize| {
+        let ds: Vec<f32> = scored.iter().filter_map(|&m| distance(&all[c], &all[m], near, s).map(|d| d.0)).collect();
+        (ds.len(), ds.into_iter().fold(0f32, f32::max))
+    };
+    let best = spread(group, CANDIDATES)
+        .into_iter()
+        .map(|c| (score(c), c))
+        .max_by(|((n, d), c), ((m, e), k)| n.cmp(m).then(e.total_cmp(d)).then(k.cmp(c)));
+    let c = best.map_or(group[0], |(_, c)| c);
+    (c, group.iter().filter_map(|&m| distance(&all[c], &all[m], near, s).map(|(_, shift)| (m, shift))).collect())
+}
+
+/// A gathered group split around centres: the first centre and its members
+/// as `centre` picks them, then the same over the members left, until
+/// fewer than two are left or a centre keeps only itself.
+fn centres(all: &[Item], group: &[usize], near: f32, s: &Settings) -> Vec<(usize, Vec<(usize, GridPt)>)> {
+    if group.len() < 2 {
+        return Vec::new();
+    }
+    let (c, ms) = centre(all, group, near, s);
+    if ms.len() < 2 {
+        return Vec::new();
+    }
+    let taken: std::collections::HashSet<usize> = ms.iter().map(|m| m.0).collect();
+    let left: Vec<usize> = group.iter().copied().filter(|g| !taken.contains(g)).collect();
+    std::iter::once((c, ms)).chain(centres(all, &left, near, s)).collect()
+}
+
 /// Library shapes and, per token, the contours each use replaces.
 pub struct Proposal {
     pub library: Vec<Entry>,
     pub uses: Vec<Vec<(Vec<usize>, Use)>>,
 }
 
-/// Groups items by leader clustering: each item joins the nearest earlier
-/// leader of the same key and contour count whose outline lies within
-/// `near_px` both ways after aligning centroids on the placement grid, and
-/// whose mean stroke width matches; otherwise it leads a new group. Groups
-/// of one are dropped. `tight(token, contours)` fits a leader's item, in
+/// Groups items by leader clustering, then centres each group: an item
+/// joins the nearest earlier leader of the same key and contour count whose
+/// outline lies within `near_px` both ways after aligning centroids on
+/// the placement grid, and whose mean stroke width matches; otherwise it
+/// leads a new group. Each group then splits around central members: each
+/// stores one and keeps the members within `near_px` of it. Groups of one
+/// are dropped. `tight(token, contours)` fits a centre's item, in
 /// coarse grid steps from the token's origin. `inputs[i]` is None for
 /// tokens that may not use the library.
-pub fn propose(inputs: &[Option<Input>], level: Level, s: &Settings, tight: impl Fn(usize, &[usize]) -> Vec<StoredContour> + Sync) -> Proposal {
+pub fn propose(
+    inputs: &[Option<Input>],
+    level: Level,
+    s: &Settings,
+    tight: impl Fn(usize, &[usize]) -> Vec<StoredContour> + Sync,
+) -> Proposal {
     let near = s.near_px / BASE;
     // Buckets and query cells a little larger than `near`, so the 3×3
     // neighbourhood holds every point within it.
@@ -223,59 +291,48 @@ pub fn propose(inputs: &[Option<Input>], level: Level, s: &Settings, tight: impl
         .enumerate()
         .flat_map_iter(|(i, t)| t.as_ref().map(|t| items(i, t, level, s, cell)).into_iter().flatten())
         .collect();
-    let width_ok = |a: f32, b: f32| (a - b).abs() <= (s.width_rel * a.max(b)).max(s.width_abs_px);
     let groups = all.iter().enumerate().fold(Groups::default(), |g, (i, p)| {
         let b = bucket(p, cell);
         let keys = (-1..=1).flat_map(|dw| (-1..=1).map(move |dh| (b.0, b.1, b.2 + dw, b.3 + dh)));
         let candidates: Vec<usize> = keys.flat_map(|k| g.by_bucket.get(&k).into_iter().flatten().copied()).collect();
         let found = candidates
             .par_iter()
-            .filter_map(|&l| {
-                let lead = &all[g.leaders[l]];
-                let shift = snapped(p.centroid - lead.centroid, s.step);
-                let d = shift.font(1.);
-                let (lo, hi) = (lead.lo + d - p.lo, lead.hi + d - p.hi);
-                let boxed = [lo.x, lo.y, hi.x, hi.y].iter().all(|v| v.abs() <= near);
-                if !boxed || !width_ok(p.width, lead.width) {
-                    return None;
-                }
-                let there = p.cloud.reach(&lead.cloud, d * -1., near)?;
-                let back = lead.cloud.reach(&p.cloud, d, near)?;
-                Some((there.max(back), l, shift))
-            })
+            .filter_map(|&l| distance(&all[g.leaders[l]], p, near, s).map(|(d, shift)| (d, l, shift)))
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, l, shift)| (l, shift));
         g.add(i, b, found)
     });
     let Groups { leaders, members, .. } = groups;
-    let counts = members.iter().fold(vec![0usize; leaders.len()], |mut c, m| {
-        c[m.0] += 1;
-        c
+    let gathered = members.iter().enumerate().fold(vec![Vec::new(); leaders.len()], |mut g, (i, m)| {
+        g[m.0].push(i);
+        g
     });
-    // Most used first, so frequent shapes get the shortest ids.
-    let mut kept: Vec<usize> = (0..leaders.len()).filter(|&l| counts[l] >= 2).collect();
-    kept.sort_by_key(|&l| (std::cmp::Reverse(counts[l]), l));
-    let id: HashMap<usize, u32> = kept.iter().enumerate().map(|(i, &l)| (l, i as u32)).collect();
-    // A shape's anchor is its leader's centroid on the placement grid.
-    let anchor = |l: usize| snapped(all[leaders[l]].centroid, s.step);
-    let library = kept
-        .par_iter()
-        .map(|&l| {
-            let lead = &all[leaders[l]];
-            let contours = tight(lead.token, &lead.contours)
+    let centred: Vec<(usize, Vec<(usize, GridPt)>)> = gathered.par_iter().flat_map_iter(|g| centres(&all, g, near, s)).collect();
+    // A shape's anchor is its centre's centroid on the placement grid.
+    let anchor = |c: usize| snapped(all[c].centroid, s.step);
+    // Each centre's fit, from its anchor.
+    let mut kept: Vec<(Entry, Vec<(usize, GridPt)>)> = centred
+        .into_par_iter()
+        .filter(|g| g.1.len() >= 2)
+        .map(|(c, ms)| {
+            let contours = tight(all[c].token, &all[c].contours)
                 .into_iter()
-                .map(|c| c.into_iter().map(|st| Stored { at: st.at - anchor(l), kind: st.kind }).collect())
+                .map(|k| k.into_iter().map(|st| Stored { at: st.at - anchor(c), kind: st.kind }).collect())
                 .collect();
-            Entry { anchor: anchor(l), contours }
+            (Entry { anchor: anchor(c), contours }, ms)
         })
         .collect();
-    let uses = members
-        .into_iter()
+    // Most used first, so frequent shapes get the shortest ids; the sort is
+    // stable, so ties keep group order.
+    kept.sort_by_key(|g| std::cmp::Reverse(g.1.len()));
+    let uses = kept
+        .iter()
         .enumerate()
-        .filter_map(|(i, (l, shift))| id.get(&l).map(|&id| (i, Use { id, at: anchor(l) + shift })))
+        .flat_map(|(id, (e, ms))| ms.iter().map(move |&(i, shift)| (i, Use { id: id as u32, at: e.anchor + shift })))
         .fold(vec![Vec::new(); inputs.len()], |mut out, (i, u)| {
             out[all[i].token].push((all[i].contours.clone(), u));
             out
         });
+    let library = kept.into_iter().map(|g| g.0).collect();
     Proposal { library, uses }
 }

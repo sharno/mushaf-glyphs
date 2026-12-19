@@ -2,7 +2,7 @@
 //! shapes through the library where every affected token still passes the
 //! judge, then reads the archive back and checks it is identical.
 //!
-//! usage: pack FITS OUT [levels=word,piece|piece|word|none] [size=PX|inf] [near=PX] [place=PX] [judge and fitter keys]
+//! usage: pack FITS OUT [levels=word,piece|piece|word|none] [size=PX|inf] [near=PX] [place=PX] [audit=ARCHIVE] [judge and fitter keys]
 //! `size` is the largest piece shared (longer side). `place` is the grid
 //! shapes are placed on, a multiple of 0.25 px (the default).
 //! Levels run in order; a token takes uses from the first level that keeps
@@ -159,10 +159,13 @@ fn compact(library: Vec<Entry>, uses: Vec<Uses>) -> (Vec<Entry>, Vec<Uses>) {
 struct Options {
     levels: Vec<Level>,
     share: Settings,
+    /// Instead of packing, audit this finished archive's own points.
+    audit: Option<String>,
 }
 fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
     let start = Options {
         levels: vec![Level::Piece],
+        audit: None,
         share: Settings { max_px: 24., near_px: (limits.shift_px - 0.5).max(0.25), width_rel: limits.stroke_rel, width_abs_px: limits.stroke_abs_px, step: Step::FINEST },
     };
     rest.iter().try_fold(start, |o, &(k, v)| {
@@ -180,6 +183,7 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
                 ..o
             },
             "size" => Options { share: Settings { max_px: if v == "inf" { f32::INFINITY } else { v.parse()? }, ..o.share }, ..o },
+            "audit" => Options { audit: Some(v.to_string()), ..o },
             "near" => Options { share: Settings { near_px: v.parse()?, ..o.share }, ..o },
             "place" => {
                 let px: f32 = v.parse()?;
@@ -188,7 +192,7 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
                 let step = Step::new(steps as u32).with_context(|| format!("place {px} px must be positive"))?;
                 Options { share: Settings { step, ..o.share }, ..o }
             }
-            _ => anyhow::bail!("unknown key {k}; known: levels size near place {}", cli::keys().collect::<Vec<_>>().join(" ")),
+            _ => anyhow::bail!("unknown key {k}; known: levels size near place audit {}", cli::keys().collect::<Vec<_>>().join(" ")),
         })
     })
 }
@@ -206,13 +210,13 @@ struct Book<'a> {
 
 /// One level of sharing over tokens that have no uses yet: propose, then
 /// settle the new uses against the judge.
-fn level((library, uses): (Vec<Entry>, Vec<Uses>), level: Level, b: &Book, share: &Settings) -> (Vec<Entry>, Vec<Uses>) {
-    let t0 = Instant::now();
-    let inputs: Vec<Option<Input>> = b
-        .flat
+/// What grouping sees of each token: coarse tokens may share the contours
+/// their `uses` do not cover yet.
+fn inputs<'a>(b: &Book<'a>, uses: &[Uses]) -> Vec<Option<Input<'a>>> {
+    b.flat
         .iter()
         .zip(b.originals.iter().zip(b.made))
-        .zip(&uses)
+        .zip(uses)
         .map(|((t, ((s, o), m)), us)| match &t.shape {
             Shape::Coarse { .. } => Some(Input {
                 original: m,
@@ -225,8 +229,38 @@ fn level((library, uses): (Vec<Entry>, Vec<Uses>), level: Level, b: &Book, share
             }),
             _ => None,
         })
+        .collect()
+}
+
+/// Where a finished archive's own points sit: in pieces the first grouping
+/// pass proposed to share (the judge or the later passes dropped them), or
+/// in pieces it never grouped. Bounds what better grouping can win.
+fn audit(b: &Book, share: &Settings, path: &str) -> Result<()> {
+    let proposal = share::propose(&inputs(b, &vec![Vec::new(); b.flat.len()]), Level::Piece, share, b.tight);
+    let built = archive::unpack(&std::fs::read(path)?)?;
+    let finished: Vec<&Token> = built.pages.iter().flat_map(|p| &p.tokens).collect();
+    ensure!(finished.len() == b.flat.len(), "{path} holds {} tokens, the fits {}", finished.len(), b.flat.len());
+    // Per own contour still stored: its points and whether pass 1 proposed it.
+    let own: Vec<(usize, bool)> = b
+        .flat
+        .iter()
+        .zip(&finished)
+        .zip(&proposal.uses)
+        .flat_map(|((fit, done), proposed)| {
+            fit.shape.own().iter().enumerate().filter(|(_, c)| done.shape.own().contains(c)).map(move |(i, c)| (c.len(), proposed.iter().any(|u| u.0.contains(&i))))
+        })
         .collect();
-    let proposal = share::propose(&inputs, level, share, b.tight);
+    let sum = |want: bool| own.iter().filter(|o| o.1 == want).fold((0, 0), |(n, pts), o| (n + 1, pts + o.0));
+    let ((pn, pp), (nn, np)) = (sum(true), sum(false));
+    println!("{path}: own contours {} ({} points)", pn + nn, pp + np);
+    println!("  proposed by the first pass, then dropped: {pn} contours, {pp} points");
+    println!("  never grouped by the first pass: {nn} contours, {np} points");
+    Ok(())
+}
+
+fn level((library, uses): (Vec<Entry>, Vec<Uses>), level: Level, b: &Book, share: &Settings) -> (Vec<Entry>, Vec<Uses>) {
+    let t0 = Instant::now();
+    let proposal = share::propose(&inputs(b, &uses), level, share, b.tight);
     eprintln!(
         "{level:?} {share:?}: {} shapes proposed for {} uses in {:.1?}",
         proposal.library.len(),
@@ -297,6 +331,9 @@ fn main() -> Result<()> {
     };
     let judged: Vec<Judged> = flat.iter().enumerate().map(|(i, &t)| (t, Box::new(move || reference(i)) as Box<dyn Fn() -> Reference + Sync>)).collect();
     let b = Book { flat: &flat, originals: &originals, made: &made, judged: &judged, tight: &tight, limits };
+    if let Some(path) = &opts.audit {
+        return audit(&b, &opts.share, path);
+    }
     let (library, uses) = opts.levels.iter().fold((Vec::new(), vec![Vec::new(); flat.len()]), |acc, &l| level(acc, l, &b, &opts.share));
     let (library, uses) = compact(library, uses);
     // `uses` runs over the book's tokens in order; split it back by page.
