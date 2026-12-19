@@ -50,6 +50,17 @@ const KEYS: &[(&str, Set)] = &[
     ("stroke_abs", |s, v| Ok(Settings { limits: Limits { stroke_abs_px: v.parse()?, ..s.limits }, ..s })),
     ("run", |s, v| Ok(Settings { limits: Limits { stroke_run: v.parse()?, ..s.limits }, ..s })),
     ("bend", |s, v| Ok(Settings { limits: Limits { bend_px: v.parse()?, ..s.limits }, ..s })),
+    ("wobble", |s, v| {
+        let wobble_px = match v {
+            "off" => None,
+            _ => {
+                let w: f32 = v.parse()?;
+                ensure!(w > 0., "wobble is off or a positive px");
+                Some(w)
+            }
+        };
+        Ok(Settings { limits: Limits { wobble_px, ..s.limits }, ..s })
+    }),
     ("join", |s, v| {
         let join_px = match v {
             "off" => None,

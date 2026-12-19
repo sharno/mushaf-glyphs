@@ -28,6 +28,13 @@ pub struct Limits {
     /// much. `None` leaves joins unchecked: only the shift limit holds them,
     /// so two neighbours may each move the full limit in opposite directions.
     pub join_px: Option<f32>,
+    /// Ripple a candidate edge may add over the original's own, px: across
+    /// `RIPPLE_HALF` points either side of each edge point, how much farther
+    /// the candidate's edge strays from a parabola than the original's. A
+    /// whole piece moved or a gently different curve passes; a bumpy one
+    /// fails. `None` leaves
+    /// ripples unchecked: only the shift limit holds them.
+    pub wobble_px: Option<f32>,
 }
 pub const LIMITS: Limits = Limits {
     shift_px: 1.0,
@@ -36,6 +43,7 @@ pub const LIMITS: Limits = Limits {
     stroke_run: 3,
     bend_px: 0.3,
     join_px: None,
+    wobble_px: None,
 };
 /// Stroke widths may drift a little more (agreed 2026-12-18: tiny
 /// differences in hand-drawn strokes are fine if the word looks the same).
@@ -73,6 +81,12 @@ const JOIN_REACH: f32 = 3.;
 /// two readings is steeper than 45°.
 const JOIN_FLAT: f32 = 1.5;
 const JOIN_FLAT_STEP: f32 = 0.25;
+/// Ripples are read on original edge points this far apart, over windows of
+/// this many points either side, where the original turns less than 45°.
+const RIPPLE_STEP: f32 = 0.5;
+const RIPPLE_HALF: usize = 6;
+/// Farthest a candidate edge may lie along a point's normal to be read.
+const RIPPLE_REACH: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug)]
 struct Edge {
@@ -577,6 +591,35 @@ impl JoinReading {
     }
 }
 
+/// A run of original edge points along one contour, `RIPPLE_STEP` apart,
+/// and the windows in it that are smooth enough to read.
+struct Run {
+    points: Vec<(Pt, Pt)>,
+    /// Centres of windows whose normals all lie within 45° of the centre's.
+    centres: Vec<usize>,
+}
+
+fn runs(shape: &Shape) -> Vec<Run> {
+    let samples = shape.samples(RIPPLE_STEP);
+    let split: Vec<Vec<(Pt, Pt)>> = samples.iter().fold(Vec::<Vec<(Pt, Pt)>>::new(), |mut runs, s| {
+        let joins = |r: &Vec<(Pt, Pt)>| r.last().is_some_and(|&(q, _)| (s.p - q).len() <= 1.5 * RIPPLE_STEP);
+        match runs.last_mut() {
+            Some(r) if joins(r) => r.push((s.p, s.inward)),
+            _ => runs.push(vec![(s.p, s.inward)]),
+        }
+        runs
+    });
+    split
+        .into_iter()
+        .map(|points| {
+            let centres = (RIPPLE_HALF..points.len().saturating_sub(RIPPLE_HALF))
+                .filter(|&i| points[i - RIPPLE_HALF..=i + RIPPLE_HALF].iter().all(|q| q.1.dot(points[i].1) >= 0.707))
+                .collect();
+            Run { points, centres }
+        })
+        .collect()
+}
+
 /// Precomputed original word: build once, judge many candidates.
 pub struct Reference {
     frame: Frame,
@@ -585,6 +628,7 @@ pub struct Reference {
     samples: Vec<Sample>,
     strokes: Vec<Stroke>,
     joins: Vec<Join>,
+    runs: Vec<Run>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -614,6 +658,8 @@ pub struct Report {
     /// Largest step across a letter connection beyond the original's, px;
     /// `FAR` for a crack, 0 when the word has no connection.
     pub join_px: f32,
+    /// Largest ripple the candidate adds, px (see `Limits::wobble_px`).
+    pub wobble_px: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -623,6 +669,7 @@ pub enum Failure {
     Straightened,
     Topology,
     Join,
+    Wobble,
 }
 
 impl Report {
@@ -633,6 +680,7 @@ impl Report {
             (self.straightened > 0, Failure::Straightened),
             (matches!(self.topology, Topology::Changed { .. }), Failure::Topology),
             (l.join_px.is_some_and(|j| self.join_px > j), Failure::Join),
+            (l.wobble_px.is_some_and(|w| self.wobble_px > w), Failure::Wobble),
         ]
         .into_iter()
         .filter_map(|(f, k)| f.then_some(k))
@@ -679,6 +727,7 @@ impl Reference {
             })
             .collect();
         Some(Self {
+            runs: runs(&shape),
             joins,
             frame,
             samples: shape.samples(STEP),
@@ -752,8 +801,13 @@ impl Reference {
         if let Some(limit) = limits.join_px {
             spots.extend(joins.iter().filter(|j| j.step() > limit).map(|j| Spot { at: j.at(), radius: 3. }));
         }
+        let ripples = self.ripples(&shape);
+        if let Some(limit) = limits.wobble_px {
+            spots.extend(ripples.iter().filter(|r| r.1 > limit).map(|&(at, _)| Spot { at, radius: 2. }));
+        }
         (
             Report {
+                wobble_px: ripples.iter().map(|r| r.1).fold(0., f32::max),
                 shift_px: widest,
                 stroke,
                 straightened: flat.len() as u32,
@@ -762,6 +816,39 @@ impl Reference {
             },
             spots,
         )
+    }
+
+    /// Each readable window's centre and the ripple the candidate adds there:
+    /// how much farther the candidate's edge strays from a smooth curve
+    /// (a parabola) across the window than the original's does. Smoothing
+    /// the original's own jags adds nothing.
+    fn ripples(&self, cand: &Shape) -> Vec<(Pt, f32)> {
+        self.runs
+            .iter()
+            .flat_map(|run| {
+                let offsets: Vec<Option<f32>> = run
+                    .points
+                    .iter()
+                    .map(|&(p, n)| {
+                        // Only edges where ink starts along the normal, as it
+                        // does at the original point: across a thin stroke the
+                        // far side is nearer than a moved near side.
+                        let entry = |t: f32| cand.inked(p + n * (t + 0.02)) && !cand.inked(p + n * (t - 0.02));
+                        cand.crossings(p, n, -RIPPLE_REACH, RIPPLE_REACH).into_iter().map(|c| c.0).filter(|&t| entry(t)).min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    })
+                    .collect();
+                run.centres.iter().filter_map(move |&i| {
+                    let (c, n) = run.points[i];
+                    let t = n.perp();
+                    // Both edges in the centre's frame: along the edge, across it.
+                    let local = |q: Pt| ((q - c).dot(t), (q - c).dot(n));
+                    let range = i - RIPPLE_HALF..=i + RIPPLE_HALF;
+                    let original: Vec<(f32, f32)> = run.points[range.clone()].iter().map(|&(p, _)| local(p)).collect();
+                    let candidate: Vec<(f32, f32)> = range.map(|k| offsets[k].map(|d| local(run.points[k].0 + run.points[k].1 * d))).collect::<Option<_>>()?;
+                    Some((c, (quad_residual(&candidate) - quad_residual(&original)).max(0.)))
+                })
+            })
+            .collect()
     }
 
     /// Every letter connection as the candidate draws it. For diagnostics.
@@ -986,6 +1073,27 @@ impl Reference {
             })
             .collect()
     }
+}
+
+/// Largest distance from the least-squares parabola y = a + bx + cx²
+/// through the points; 0 when they are too few or degenerate.
+fn quad_residual(pts: &[(f32, f32)]) -> f32 {
+    // Normal equations in f64: sums of x^k for k ≤ 4 and of x^k·y for k ≤ 2.
+    let sx = |k: i32| pts.iter().map(|&(x, _)| f64::from(x).powi(k)).sum::<f64>();
+    let sxy = |k: i32| pts.iter().map(|&(x, y)| f64::from(x).powi(k) * f64::from(y)).sum::<f64>();
+    let m = [[sx(0), sx(1), sx(2)], [sx(1), sx(2), sx(3)], [sx(2), sx(3), sx(4)]];
+    let v = [sxy(0), sxy(1), sxy(2)];
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let d = det(m);
+    if pts.len() < 3 || d.abs() < 1e-9 {
+        return 0.;
+    }
+    // Cramer's rule: column j replaced by v.
+    let coef = |j: usize| det(std::array::from_fn(|r| std::array::from_fn(|c| if c == j { v[r] } else { m[r][c] }))) / d;
+    let (a, b, c) = (coef(0), coef(1), coef(2));
+    pts.iter().map(|&(x, y)| (f64::from(y) - a - b * f64::from(x) - c * f64::from(x).powi(2)).abs() as f32).fold(0., f32::max)
 }
 
 /// Largest distance from a least-squares line through the points. A bend of

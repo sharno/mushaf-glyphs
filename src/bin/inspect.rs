@@ -2,13 +2,13 @@
 //! it, for diagnosis.
 //!
 //! usage: inspect PAGE ROW SLOT (DX_PX DY_PX | ARCHIVE) [PNG]
-//! PNG gets original, candidate and their difference at 8×, with the
-//! letter connections ringed.
+//! PNG gets original, candidate and their difference at 8×, with joins
+//! stepping over 0.25 px and ripples over 0.25 px ringed.
 
 use anyhow::{Context, Result};
 use mushaf_parts::archive;
 use mushaf_parts::draw;
-use mushaf_parts::judge::{LIMITS, Reference};
+use mushaf_parts::judge::{FAR, LIMITS, Limits, MAX_SHIFT, Reference};
 use mushaf_parts::outline::Pt;
 use mushaf_parts::source::Book;
 
@@ -60,7 +60,9 @@ fn main() -> Result<()> {
         draw::ink(&mut pix, w.outline(), frame, ZOOM, 0., 0.);
         draw::ink(&mut pix, &cand, frame, ZOOM, 0., h as f32);
         draw::difference(&mut pix, w.outline(), &cand, frame, ZOOM, 0, 2 * h);
-        let rings: Vec<(Pt, f32)> = r.joins(&cand).iter().map(|j| (j.at(), 3.)).collect();
+        // Every other check out of reach, so only joins and ripples ring.
+        let strict = Limits { shift_px: MAX_SHIFT, stroke_rel: 10., stroke_abs_px: FAR, bend_px: FAR, join_px: Some(0.25), wobble_px: Some(0.25), ..LIMITS };
+        let rings: Vec<(Pt, f32)> = r.judge_spots(&cand, &strict).1.iter().map(|s| (s.at, s.radius)).collect();
         (0..3).for_each(|k| draw::rings(&mut pix, &rings, frame, ZOOM, 0., (k * h) as f32));
         pix.save_png(path)?;
     }

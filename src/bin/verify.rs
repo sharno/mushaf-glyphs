@@ -73,6 +73,24 @@ fn main() -> Result<()> {
         over(0.75),
         over(1.)
     );
+    let mut ripples: Vec<f32> = checks.iter().map(|c| c.3.wobble_px).collect();
+    ripples.sort_by(f32::total_cmp);
+    let rq = |f: f64| ripples.get(((ripples.len() as f64 - 1.) * f).round() as usize).copied().unwrap_or(0.);
+    let rover = |t: f32| ripples.iter().filter(|&&w| w > t).count();
+    println!(
+        "  wobble: p50 {:.2} p90 {:.2} p99 {:.2} max {:.2} px; over 0.1/0.2/0.3/0.5 px: {} {} {} {}",
+        rq(0.5),
+        rq(0.9),
+        rq(0.99),
+        rq(1.),
+        rover(0.1),
+        rover(0.2),
+        rover(0.3),
+        rover(0.5)
+    );
+    let mut wobbly: Vec<&(u16, u8, u8, Report)> = checks.iter().collect();
+    wobbly.sort_by(|a, b| b.3.wobble_px.total_cmp(&a.3.wobble_px));
+    wobbly.iter().take(5).for_each(|(p, r, s, report)| println!("  wobble {:.2} px at p{p} r{r} s{s}", report.wobble_px));
     let mut worst: Vec<&(u16, u8, u8, Report)> = checks.iter().filter(|c| c.3.join_px > 0.).collect();
     worst.sort_by(|a, b| b.3.join_px.total_cmp(&a.3.join_px));
     worst.iter().take(10).for_each(|(p, r, s, report)| println!("  join {:.2} px at p{p} r{r} s{s}", report.join_px));

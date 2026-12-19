@@ -230,3 +230,26 @@ fn letter_moved_apart_from_its_neighbour_fails_as_a_crack() {
     assert_eq!(r.join_px, mushaf_parts::judge::FAR, "{r:?}");
     assert_eq!(r.failures(&JOINS), vec![Failure::Join], "{r:?}");
 }
+
+/// A 40 × 3 px bar whose top edge rises `bump` px over 3 px in its middle.
+fn bumped(bump: f32) -> Outline {
+    let pts = [(40., 0.), (40., 3.), (21.5, 3.), (20., 3. + bump), (18.5, 3.), (0., 3.), (0., 0.)];
+    Outline(vec![Contour { start: Pt::new(0., 0.), segs: pts.map(|(x, y)| Seg::Line(Pt::new(x, y))).to_vec() }])
+}
+
+const RIPPLES: mushaf_parts::judge::Limits = mushaf_parts::judge::Limits { wobble_px: Some(0.25), ..LIMITS };
+
+#[test]
+fn moved_bar_has_no_ripple() {
+    let r = Reference::new(&bumped(0.), Scale(1.)).unwrap().judge(&bumped(0.).translate(Pt::new(0.4, 0.7)), &RIPPLES);
+    assert!(r.wobble_px < 0.05, "{r:?}");
+    assert!(r.passes(&RIPPLES), "{r:?}");
+}
+
+#[test]
+fn bump_in_a_straight_edge_fails_on_wobble() {
+    let r = Reference::new(&bumped(0.), Scale(1.)).unwrap().judge(&bumped(0.8), &RIPPLES);
+    assert!(r.wobble_px > 0.4, "{r:?}");
+    assert!(r.failures(&RIPPLES).contains(&Failure::Wobble), "{r:?}");
+    assert!(r.passes(&LIMITS), "ripples are unchecked without a wobble limit: {r:?}");
+}
