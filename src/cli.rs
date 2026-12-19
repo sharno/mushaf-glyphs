@@ -46,6 +46,11 @@ const KEYS: &[(&str, Set)] = &[
         ensure!(shift_px > 0. && shift_px <= MAX_SHIFT, "shift is in (0, {MAX_SHIFT}] px");
         Ok(Settings { limits: Limits { shift_px, ..s.limits }, ..s })
     }),
+    ("mark_shift", |s, v| {
+        let px: f32 = v.parse()?;
+        ensure!(px > 0. && px <= MAX_SHIFT, "mark_shift is in (0, {MAX_SHIFT}] px");
+        Ok(Settings { limits: Limits { mark_shift_px: Some(px), ..s.limits }, ..s })
+    }),
     ("stroke", |s, v| Ok(Settings { limits: Limits { stroke_rel: v.parse()?, ..s.limits }, ..s })),
     ("stroke_abs", |s, v| Ok(Settings { limits: Limits { stroke_abs_px: v.parse()?, ..s.limits }, ..s })),
     ("run", |s, v| Ok(Settings { limits: Limits { stroke_run: v.parse()?, ..s.limits }, ..s })),

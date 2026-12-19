@@ -253,3 +253,14 @@ fn bump_in_a_straight_edge_fails_on_wobble() {
     assert!(r.failures(&RIPPLES).contains(&Failure::Wobble), "{r:?}");
     assert!(r.passes(&LIMITS), "ripples are unchecked without a wobble limit: {r:?}");
 }
+
+#[test]
+fn dot_may_move_up_to_its_own_limit() {
+    // The 3 px dot moved 1.5 px: past the 1 px body limit, within 2 px for marks.
+    let moved = Outline(vec![rect(0., 0., 40., 3.), rect(19.5, 8., 22.5, 11.), rect(50., 0., 70., 20.), reversed(rect(55., 5., 65., 15.))]);
+    let marks = mushaf_parts::judge::Limits { mark_shift_px: Some(2.), ..LIMITS };
+    let r = judge(&word(3.), &moved);
+    assert!(r.shift_px < 0.01 && (r.mark_shift_px - 1.5).abs() < 0.05, "{r:?}");
+    assert!(r.failures(&LIMITS).contains(&Failure::Shift), "{r:?}");
+    assert!(r.passes(&marks), "{r:?}");
+}

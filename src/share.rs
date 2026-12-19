@@ -31,6 +31,8 @@ pub struct Settings {
     /// Largest distance from a group's centre to a member, px, both ways
     /// (Hausdorff), after moving one onto the other.
     pub near_px: f32,
+    /// The same for dots and marks (pieces under `cut::SETTINGS.min_body_px`).
+    pub mark_near_px: f32,
     /// Largest mean stroke width change within a group: this fraction or
     /// `width_abs_px`, whichever is larger.
     pub width_rel: f32,
@@ -282,10 +284,14 @@ pub fn propose(
     s: &Settings,
     tight: impl Fn(usize, &[usize]) -> Vec<StoredContour> + Sync,
 ) -> Proposal {
-    let near = s.near_px / BASE;
-    // Buckets and query cells a little larger than `near`, so the 3×3
-    // neighbourhood holds every point within it.
-    let cell = near.max(1.) * 1.01;
+    let (near, mark_near) = (s.near_px / BASE, s.mark_near_px / BASE);
+    let near_of = |it: &Item| {
+        let size = it.hi - it.lo;
+        if size.x.max(size.y) * BASE >= crate::cut::SETTINGS.min_body_px { near } else { mark_near }
+    };
+    // Buckets and query cells a little larger than either `near`, so the
+    // 3×3 neighbourhood holds every point within it.
+    let cell = near.max(mark_near).max(1.) * 1.01;
     let all: Vec<Item> = inputs
         .par_iter()
         .enumerate()
@@ -297,7 +303,7 @@ pub fn propose(
         let candidates: Vec<usize> = keys.flat_map(|k| g.by_bucket.get(&k).into_iter().flatten().copied()).collect();
         let found = candidates
             .par_iter()
-            .filter_map(|&l| distance(&all[g.leaders[l]], p, near, s).map(|(d, shift)| (d, l, shift)))
+            .filter_map(|&l| distance(&all[g.leaders[l]], p, near_of(p), s).map(|(d, shift)| (d, l, shift)))
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, l, shift)| (l, shift));
         g.add(i, b, found)
@@ -307,7 +313,7 @@ pub fn propose(
         g[m.0].push(i);
         g
     });
-    let centred: Vec<(usize, Vec<(usize, GridPt)>)> = gathered.par_iter().flat_map_iter(|g| centres(&all, g, near, s)).collect();
+    let centred: Vec<(usize, Vec<(usize, GridPt)>)> = gathered.par_iter().flat_map_iter(|g| centres(&all, g, near_of(&all[g[0]]), s)).collect();
     // A shape's anchor is its centre's centroid on the placement grid.
     let anchor = |c: usize| snapped(all[c].centroid, s.step);
     // Each centre's fit, from its anchor.

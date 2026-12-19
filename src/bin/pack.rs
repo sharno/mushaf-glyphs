@@ -16,7 +16,7 @@ use mushaf_parts::cli;
 use mushaf_parts::fit::refit;
 use mushaf_parts::grid::{Grid, StoredContour};
 use mushaf_parts::draw::{self, Label, PAPER};
-use mushaf_parts::judge::{Failure, Limits, Reference, Report, Spot};
+use mushaf_parts::judge::{Failure, Ink, Limits, Reference, Report, Spot};
 use mushaf_parts::outline::{Outline, Pt};
 use mushaf_parts::share::{self, Input, Level, Settings};
 use mushaf_parts::source::{self, Scale, Token as Source};
@@ -170,7 +170,11 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
         levels: vec![Level::Piece],
         audit: None,
         rejects: None,
-        share: Settings { max_px: 24., near_px: (limits.shift_px - 0.5).max(0.25), width_rel: limits.stroke_rel, width_abs_px: limits.stroke_abs_px, step: Step::FINEST },
+        share: Settings {
+            max_px: 24.,
+            near_px: (limits.shift_px - 0.5).max(0.25),
+            mark_near_px: (limits.shift_for(Ink::Mark) - 0.5).clamp(0.25, 3.5),
+            width_rel: limits.stroke_rel, width_abs_px: limits.stroke_abs_px, step: Step::FINEST },
     };
     rest.iter().try_fold(start, |o, &(k, v)| {
         Ok(match k {
@@ -190,6 +194,7 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
             "rejects" => Options { rejects: Some(v.to_string()), ..o },
             "audit" => Options { audit: Some(v.to_string()), ..o },
             "near" => Options { share: Settings { near_px: v.parse()?, ..o.share }, ..o },
+            "mark_near" => Options { share: Settings { mark_near_px: v.parse()?, ..o.share }, ..o },
             "place" => {
                 let px: f32 = v.parse()?;
                 let steps = px / BASE;
@@ -197,7 +202,7 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
                 let step = Step::new(steps as u32).with_context(|| format!("place {px} px must be positive"))?;
                 Options { share: Settings { step, ..o.share }, ..o }
             }
-            _ => anyhow::bail!("unknown key {k}; known: levels size near place audit rejects {}", cli::keys().collect::<Vec<_>>().join(" ")),
+            _ => anyhow::bail!("unknown key {k}; known: levels size near mark_near place audit rejects {}", cli::keys().collect::<Vec<_>>().join(" ")),
         })
     })
 }

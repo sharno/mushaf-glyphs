@@ -10,8 +10,12 @@ use crate::source::Scale;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Largest distance from any visible edge to the matching edge, both ways.
+    /// Largest distance from any visible edge of a letter body to the
+    /// matching edge, both ways.
     pub shift_px: f32,
+    /// The same for dots, marks and small openings; `None` holds them to
+    /// `shift_px` too.
+    pub mark_shift_px: Option<f32>,
     /// A stroke may change width by this fraction…
     pub stroke_rel: f32,
     /// …or by this many pixels, whichever is larger. Below a pixel the
@@ -28,7 +32,8 @@ pub struct Limits {
     /// much. `None` leaves joins unchecked: only the shift limit holds them,
     /// so two neighbours may each move the full limit in opposite directions.
     pub join_px: Option<f32>,
-    /// Ripple a candidate edge may add over the original's own, px: across
+    /// Ripple a candidate letter body's edge may add over the original's own
+    /// (dots and marks are not read), px: across
     /// `RIPPLE_HALF` points either side of each edge point, how much farther
     /// the candidate's edge strays from a parabola than the original's. A
     /// whole piece moved or a gently different curve passes; a bumpy one
@@ -38,6 +43,7 @@ pub struct Limits {
 }
 pub const LIMITS: Limits = Limits {
     shift_px: 1.0,
+    mark_shift_px: None,
     stroke_rel: 0.10,
     stroke_abs_px: 0.25,
     stroke_run: 3,
@@ -45,6 +51,24 @@ pub const LIMITS: Limits = Limits {
     join_px: None,
     wobble_px: None,
 };
+impl Limits {
+    pub fn shift_for(&self, ink: Ink) -> f32 {
+        match ink {
+            Ink::Body => self.shift_px,
+            Ink::Mark => self.mark_shift_px.unwrap_or(self.shift_px),
+        }
+    }
+}
+
+/// What a contour draws: part of a letter body, or a dot, mark or small
+/// opening. Bodies are contours at least `cut::SETTINGS.min_body_px`
+/// across, the size `cut` takes for a letter body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    Body,
+    Mark,
+}
+
 /// Stroke widths may drift a little more (agreed 2026-12-18: tiny
 /// differences in hand-drawn strokes are fine if the word looks the same).
 /// Edges, curvature and topology stay as strict as `LIMITS`.
@@ -172,6 +196,19 @@ impl Shape {
     }
     fn inked(&self, q: Pt) -> bool {
         self.winding(q) != 0
+    }
+
+    /// What each contour draws.
+    fn inks(&self) -> Vec<Ink> {
+        self.contours
+            .iter()
+            .map(|r| {
+                let (lo, hi) = self.edges[r.clone()].iter().fold((Pt::new(f32::MAX, f32::MAX), Pt::new(f32::MIN, f32::MIN)), |(l, h), e| {
+                    (Pt::new(l.x.min(e.a.x), l.y.min(e.a.y)), Pt::new(h.x.max(e.a.x), h.y.max(e.a.y)))
+                });
+                if (hi.x - lo.x).max(hi.y - lo.y) >= cut::SETTINGS.min_body_px { Ink::Body } else { Ink::Mark }
+            })
+            .collect()
     }
 
     /// Ink intervals, in increasing y, along the vertical line at `x` under
@@ -599,8 +636,11 @@ struct Run {
     centres: Vec<usize>,
 }
 
+/// Runs on letter bodies only. Dots, marks and small openings may ripple:
+/// the user reads the bodies' long curves, not those.
 fn runs(shape: &Shape) -> Vec<Run> {
-    let samples = shape.samples(RIPPLE_STEP);
+    let inks = shape.inks();
+    let samples: Vec<Sample> = shape.samples(RIPPLE_STEP).into_iter().filter(|s| inks[s.contour] == Ink::Body).collect();
     let split: Vec<Vec<(Pt, Pt)>> = samples.iter().fold(Vec::<Vec<(Pt, Pt)>>::new(), |mut runs, s| {
         let joins = |r: &Vec<(Pt, Pt)>| r.last().is_some_and(|&(q, _)| (s.p - q).len() <= 1.5 * RIPPLE_STEP);
         match runs.last_mut() {
@@ -629,6 +669,7 @@ pub struct Reference {
     strokes: Vec<Stroke>,
     joins: Vec<Join>,
     runs: Vec<Run>,
+    inks: Vec<Ink>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -649,8 +690,10 @@ pub struct StrokeReport {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Report {
-    /// Largest outline distance, both ways, capped at `FAR`.
+    /// Largest outline distance on letter bodies, both ways, capped at `FAR`.
     pub shift_px: f32,
+    /// The same on dots, marks and small openings.
+    pub mark_shift_px: f32,
     pub stroke: StrokeReport,
     /// Straight candidate segments where the original bends.
     pub straightened: u32,
@@ -675,7 +718,7 @@ pub enum Failure {
 impl Report {
     pub fn failures(&self, l: &Limits) -> Vec<Failure> {
         [
-            (self.shift_px > l.shift_px, Failure::Shift),
+            (self.shift_px > l.shift_for(Ink::Body) || self.mark_shift_px > l.shift_for(Ink::Mark), Failure::Shift),
             (self.stroke.run >= l.stroke_run, Failure::Stroke),
             (self.straightened > 0, Failure::Straightened),
             (matches!(self.topology, Topology::Changed { .. }), Failure::Topology),
@@ -727,6 +770,7 @@ impl Reference {
             })
             .collect();
         Some(Self {
+            inks: shape.inks(),
             runs: runs(&shape),
             joins,
             frame,
@@ -780,19 +824,15 @@ impl Reference {
         let map = |m: &[u32], k: u32| m.get(k as usize).copied().unwrap_or(0);
         let far = |d: Option<(f32, Pt)>| d.map_or(FAR, |(d, _)| d);
         let part = |sh: &Shape, s: &Sample| sh.edges[s.edge as usize].part;
-        let mut spots = Vec::new();
-        let mut widest = 0f32;
-        for (s, d) in self
+        let inks = shape.inks();
+        let distances: Vec<(Pt, Ink, f32)> = self
             .samples
             .iter()
-            .map(|s| (s.p, far(shape.nearest(s.p, map(&fw, part(&self.shape, s))))))
-            .chain(samples.iter().map(|s| (s.p, far(self.shape.nearest(s.p, map(&back, part(&shape, s)))))))
-        {
-            widest = widest.max(d);
-            if d > limits.shift_px {
-                spots.push(Spot { at: s, radius: 3. });
-            }
-        }
+            .map(|s| (s.p, self.inks[s.contour], far(shape.nearest(s.p, map(&fw, part(&self.shape, s))))))
+            .chain(samples.iter().map(|s| (s.p, inks[s.contour], far(self.shape.nearest(s.p, map(&back, part(&shape, s)))))))
+            .collect();
+        let widest = |ink: Ink| distances.iter().filter(|d| d.1 == ink).map(|d| d.2).fold(0f32, f32::max);
+        let mut spots: Vec<Spot> = distances.iter().filter(|d| d.2 > limits.shift_for(d.1)).map(|d| Spot { at: d.0, radius: 3. }).collect();
         let (stroke, stroke_spots) = self.strokes(&shape, limits);
         spots.extend(stroke_spots);
         let flat = self.straight_spans_in(candidate, &shape, limits);
@@ -808,7 +848,8 @@ impl Reference {
         (
             Report {
                 wobble_px: ripples.iter().map(|r| r.1).fold(0., f32::max),
-                shift_px: widest,
+                shift_px: widest(Ink::Body),
+                mark_shift_px: widest(Ink::Mark),
                 stroke,
                 straightened: flat.len() as u32,
                 topology,
@@ -923,8 +964,8 @@ impl Reference {
                 grid[y as usize * gw + x as usize].push(i as u32);
             }
         }
-        let reach = limits.shift_px + 0.3;
         let fails = self.strokes.iter().map(|s| {
+            let reach = limits.shift_for(self.inks[s.contour]) + 0.3;
             let r = (reach / NEAR).ceil() as isize;
             let (cx, cy) = ((s.p.x / NEAR).floor() as isize, (s.p.y / NEAR).floor() as isize);
             let best = (cy - r..=cy + r)
