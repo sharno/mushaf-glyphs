@@ -131,3 +131,14 @@ pub fn points(pix: &mut Pixmap, o: &Outline, stored: &[(Pt, Kind)], frame: &Fram
         }
     }
 }
+
+/// Circles around spots given in frame pixels, to point at failures.
+pub fn rings(pix: &mut Pixmap, spots: &[(Pt, f32)], frame: &Frame, zoom: f32, x0: f32, y0: f32) {
+    let h = frame.h as f32 / SS;
+    let stroke = tiny_skia::Stroke { width: 2., ..Default::default() };
+    spots.iter().for_each(|&(at, r)| {
+        if let Some(c) = PathBuilder::from_circle(x0 + at.x * zoom, y0 + (h - at.y) * zoom, r * zoom) {
+            pix.stroke_path(&c, &paint([240, 160, 0]), &stroke, Transform::identity(), None);
+        }
+    });
+}

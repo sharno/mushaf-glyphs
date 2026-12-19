@@ -2,7 +2,7 @@
 //! shapes through the library where every affected token still passes the
 //! judge, then reads the archive back and checks it is identical.
 //!
-//! usage: pack FITS OUT [levels=word,piece|piece|word|none] [size=PX|inf] [near=PX] [place=PX] [audit=ARCHIVE] [judge and fitter keys]
+//! usage: pack FITS OUT [levels=word,piece|piece|word|none] [size=PX|inf] [near=PX] [place=PX] [audit=ARCHIVE] [rejects=DIR] [judge and fitter keys]
 //! `size` is the largest piece shared (longer side). `place` is the grid
 //! shapes are placed on, a multiple of 0.25 px (the default).
 //! Levels run in order; a token takes uses from the first level that keeps
@@ -15,8 +15,9 @@ use mushaf_parts::cut::letters;
 use mushaf_parts::cli;
 use mushaf_parts::fit::refit;
 use mushaf_parts::grid::{Grid, StoredContour};
-use mushaf_parts::judge::{Failure, Limits, Reference};
-use mushaf_parts::outline::Outline;
+use mushaf_parts::draw::{self, Label, PAPER};
+use mushaf_parts::judge::{Failure, Limits, Reference, Report, Spot};
+use mushaf_parts::outline::{Outline, Pt};
 use mushaf_parts::share::{self, Input, Level, Settings};
 use mushaf_parts::source::{self, Scale, Token as Source};
 use rayon::prelude::*;
@@ -36,7 +37,7 @@ type Uses = Vec<(Vec<usize>, Use)>;
 
 /// The token with some of its own contours replaced by library uses; only
 /// coarse tokens have uses.
-fn with_uses(t: &Token, uses: &Uses) -> Token {
+fn with_uses(t: &Token, uses: &[(Vec<usize>, Use)]) -> Token {
     let shape = match &t.shape {
         Shape::Coarse { own, .. } => {
             let replaced: Vec<usize> = uses.iter().flat_map(|u| u.0.iter().copied()).collect();
@@ -52,7 +53,7 @@ fn with_uses(t: &Token, uses: &Uses) -> Token {
     Token { advance: t.advance, shape }
 }
 
-fn outline(lib: &Archive, r: &Reference, t: &Token, us: &Uses) -> Outline {
+fn outline(lib: &Archive, r: &Reference, t: &Token, us: &[(Vec<usize>, Use)]) -> Outline {
     lib.outline(&with_uses(t, us), Scale(r.frame().scale))
 }
 
@@ -161,11 +162,14 @@ struct Options {
     share: Settings,
     /// Instead of packing, audit this finished archive's own points.
     audit: Option<String>,
+    /// Instead of packing, draw review sheets of rejected uses here.
+    rejects: Option<String>,
 }
 fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
     let start = Options {
         levels: vec![Level::Piece],
         audit: None,
+        rejects: None,
         share: Settings { max_px: 24., near_px: (limits.shift_px - 0.5).max(0.25), width_rel: limits.stroke_rel, width_abs_px: limits.stroke_abs_px, step: Step::FINEST },
     };
     rest.iter().try_fold(start, |o, &(k, v)| {
@@ -183,6 +187,7 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
                 ..o
             },
             "size" => Options { share: Settings { max_px: if v == "inf" { f32::INFINITY } else { v.parse()? }, ..o.share }, ..o },
+            "rejects" => Options { rejects: Some(v.to_string()), ..o },
             "audit" => Options { audit: Some(v.to_string()), ..o },
             "near" => Options { share: Settings { near_px: v.parse()?, ..o.share }, ..o },
             "place" => {
@@ -192,7 +197,7 @@ fn options(rest: &[(&str, &str)], limits: &Limits) -> Result<Options> {
                 let step = Step::new(steps as u32).with_context(|| format!("place {px} px must be positive"))?;
                 Options { share: Settings { step, ..o.share }, ..o }
             }
-            _ => anyhow::bail!("unknown key {k}; known: levels size near place audit {}", cli::keys().collect::<Vec<_>>().join(" ")),
+            _ => anyhow::bail!("unknown key {k}; known: levels size near place audit rejects {}", cli::keys().collect::<Vec<_>>().join(" ")),
         })
     })
 }
@@ -255,6 +260,118 @@ fn audit(b: &Book, share: &Settings, path: &str) -> Result<()> {
     println!("{path}: own contours {} ({} points)", pn + nn, pp + np);
     println!("  proposed by the first pass, then dropped: {pn} contours, {pp} points");
     println!("  never grouped by the first pass: {nn} contours, {np} points");
+    Ok(())
+}
+
+/// Why a proposed use fails in its word when placed alone, if one check
+/// alone fails it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Only {
+    Stroke,
+    Straightened,
+}
+
+/// A first-pass use that fails in its word on one check only.
+struct Rejected {
+    token: usize,
+    used: (Vec<usize>, Use),
+    only: Only,
+    report: Report,
+    spots: Vec<Spot>,
+}
+
+/// One row of a review sheet.
+struct Row {
+    text: String,
+    reference: Reference,
+    original: Outline,
+    candidate: Outline,
+    spots: Vec<(Pt, f32)>,
+}
+
+/// Uses shown per kind of rejection, rows per sheet, and the review zoom.
+const REJECTS: usize = 25;
+const ROWS: usize = 10;
+const ZOOM: f32 = 3.;
+
+/// Review sheets of first-pass uses that fail in their word on one check
+/// only, stroke width or a straightened curve: original and candidate at
+/// display size, then both at `ZOOM` and their difference with the failing
+/// spots circled. Shows whether those checks are stricter than the eye.
+fn rejects(b: &Book, ids: &[(u16, u8, u8)], share: &Settings, out: &str) -> Result<()> {
+    let proposal = share::propose(&inputs(b, &vec![Vec::new(); b.flat.len()]), Level::Piece, share, b.tight);
+    let lib = Archive { library: proposal.library, step: share.step, pages: Vec::new() };
+    let judged: Vec<Rejected> = proposal
+        .uses
+        .par_iter()
+        .enumerate()
+        .filter(|(_, us)| !us.is_empty())
+        .flat_map_iter(|(i, us)| {
+            let (t, r) = (&b.judged[i].0, b.judged[i].1());
+            us.iter()
+                .filter_map(|u| {
+                    let (report, spots) = r.judge_spots(&outline(&lib, &r, t, std::slice::from_ref(u)), &b.limits);
+                    let only = match report.failures(&b.limits).as_slice() {
+                        [Failure::Stroke] => Some(Only::Stroke),
+                        [Failure::Straightened] => Some(Only::Straightened),
+                        _ => None,
+                    };
+                    only.map(|only| Rejected { token: i, used: u.clone(), only, report, spots })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let picks: Vec<&Rejected> = [Only::Stroke, Only::Straightened]
+        .into_iter()
+        .flat_map(|kind| {
+            let all: Vec<&Rejected> = judged.iter().filter(|j| j.only == kind).collect();
+            eprintln!("{} first-pass uses fail on {kind:?} alone", all.len());
+            (0..REJECTS.min(all.len())).map(move |k| all[k * all.len() / REJECTS.min(all.len())]).collect::<Vec<_>>()
+        })
+        .collect();
+    let font = std::fs::read("/System/Library/Fonts/Supplemental/Arial.ttf")?;
+    let label = Label::new(&font).context("label font")?;
+    std::fs::create_dir_all(out)?;
+    const GAP: u32 = 20;
+    const LABEL: u32 = 30;
+    picks.chunks(ROWS).enumerate().try_for_each(|(n, chunk)| {
+        let rows: Vec<Row> = chunk
+            .iter()
+            .map(|Rejected { token, used, only, report, spots }| {
+                let reference = b.judged[*token].1();
+                let candidate = outline(&lib, &reference, b.judged[*token].0, std::slice::from_ref(used));
+                let (page, row, slot) = ids[*token];
+                let why = match only {
+                    Only::Stroke => format!("stroke width off by {:.2} px over {} samples", report.stroke.change_px, report.stroke.run),
+                    Only::Straightened => format!("{} straightened span(s)", report.straightened),
+                };
+                let text = format!("p{page} r{row} s{slot}   {why}   edges within {:.2} px", report.shift_px);
+                Row { text, reference, original: b.originals[*token].1.outline().clone(), candidate, spots: spots.iter().map(|s| (s.at, s.radius)).collect() }
+            })
+            .collect();
+        let size = |r: &Reference, z: f32| draw::cell(r.frame(), z);
+        let width = rows.iter().map(|w| 2 * size(&w.reference, 1.).0 + 3 * size(&w.reference, ZOOM).0 + 6 * GAP).max().unwrap_or(0).max(900);
+        let height: u32 = rows.iter().map(|w| size(&w.reference, ZOOM).1 + LABEL + GAP).sum::<u32>() + GAP;
+        let mut pix = tiny_skia::Pixmap::new(width, height).context("sheet size")?;
+        pix.fill(tiny_skia::Color::from_rgba8(PAPER[0], PAPER[1], PAPER[2], 255));
+        rows.iter().fold(GAP, |y, Row { text, reference: r, original, candidate, spots }| {
+            label.draw(&mut pix, GAP as f32, (y + 22) as f32, 20., text);
+            let (small, big) = (size(r, 1.), size(r, ZOOM));
+            let y0 = y + LABEL;
+            let f = r.frame();
+            let x = |k: u32| GAP + k * (small.0 + GAP);
+            draw::ink(&mut pix, original, f, 1., x(0) as f32, y0 as f32);
+            draw::ink(&mut pix, candidate, f, 1., x(1) as f32, y0 as f32);
+            let big_x = |k: u32| x(2) + GAP + k * (big.0 + GAP);
+            draw::ink(&mut pix, original, f, ZOOM, big_x(0) as f32, y0 as f32);
+            draw::ink(&mut pix, candidate, f, ZOOM, big_x(1) as f32, y0 as f32);
+            draw::difference(&mut pix, original, candidate, f, ZOOM, big_x(2), y0);
+            draw::rings(&mut pix, spots, f, ZOOM, big_x(2) as f32, y0 as f32);
+            y0 + big.1 + GAP
+        });
+        pix.save_png(format!("{out}/rejects-{}.png", n + 1)).context("write sheet")
+    })?;
+    eprintln!("wrote {} sheets to {out}", picks.len().div_ceil(ROWS));
     Ok(())
 }
 
@@ -333,6 +450,10 @@ fn main() -> Result<()> {
     let b = Book { flat: &flat, originals: &originals, made: &made, judged: &judged, tight: &tight, limits };
     if let Some(path) = &opts.audit {
         return audit(&b, &opts.share, path);
+    }
+    if let Some(dir) = &opts.rejects {
+        let ids: Vec<(u16, u8, u8)> = book.iter().flat_map(|p| p.tokens().into_iter().map(move |t| (p.number, t.place().0, t.place().1))).collect();
+        return rejects(&b, &ids, &opts.share, dir);
     }
     let (library, uses) = opts.levels.iter().fold((Vec::new(), vec![Vec::new(); flat.len()]), |acc, &l| level(acc, l, &b, &opts.share));
     let (library, uses) = compact(library, uses);
