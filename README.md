@@ -30,7 +30,7 @@ The code is MIT licensed ([LICENSE](LICENSE)). The QPC V2 page fonts belong to t
 MUSHAF_BOOK=DIR scripts/build.sh faithful out/faithful.mpa
 ```
 
-`DIR` (default `./book`) holds the book [Hifz](https://github.com/sharno/hifz) generates with `cargo run --locked -p xtask -- assets` into `build/generated/book`: `pages/N.json` (rows of tokens with their glyph codes) and `pages/N.woff2` (the page's QPC V2 font) for N = 1..604. `build.sh` refits every token (10–20 minutes on 16 cores), packs, and verifies every token against the fonts. Builds are deterministic.
+`DIR` (default `./book`) holds the book [Hifz](https://github.com/sharno/hifz) writes with `cargo run --locked -p xtask -- fonts` into `build/generated/fonts`: `pages/N.json` (rows of tokens with their glyph codes) and `pages/N.woff2` (the page's QPC V2 font) for N = 1..604. `build.sh` refits every token (10–20 minutes on 16 cores), packs, and verifies every token against the fonts. Builds are deterministic.
 
 | Preset | Shift: letters | Joins | Stroke check | Bytes | vs fonts |
 | --- | --- | --- | --- | ---: | ---: |
