@@ -14,7 +14,7 @@ One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fo
 | Archive, exact original points (lossless) | 93,684,007 | 1.04× |
 | Archive, refitted outlines | 23,577,705 | 4.15× |
 | Archive, refitted + shared shape library (`out/mushaf.mpa`) | 22,063,951 | 4.43× |
-| **Letters shared, loose stroke limits, 2 px shift** (`out/runs/letter-t2g`) | **7,518,382** | **13.0×** |
+| **Letters shared, loose stroke limits, 2 px shift** (`out/runs/letter-t2g`; the accepted target) | **7,518,382** | **13.0×** |
 | Same at 6 px shift, 1 px placement (`out/runs/letter-t6g-n3.5-p1`) | 4,433,104 | 22.0× |
 
 `verify` decodes each archive and judges all 83,669 tokens against the original fonts at its limits: all pass. The first three rows use strict limits; the last two the loose stroke limits and a larger shift limit (see below). Advances and page scales come back identical. The page JSON stays as it is (text, locations, row kinds); the archive holds each token's advance and outline, matched to the JSON by order.

@@ -23,7 +23,9 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 | Straight segment ≥ 3 px over an original bend | bend ≤ 0.3 px | bend ≤ 0.3 px |
 | Dots, marks, openings | same set | same set |
 
-`LOOSE` follows the user's "minute stroke-width differences are fine"; its exact numbers are not yet confirmed.
+`LOOSE` follows the user's "minute stroke-width differences are fine".
+
+**Accepted target (user, 2026-12-18):** `LOOSE` with `shift=2`. The user reviewed the 2 px archive (letters shared, 7.52 MB) against the original and called it amazing. Larger shifts showed join notches (4 px) and wobbling baselines (6 px). Build on `limits=loose shift=2`; going past 2 px needs the user's approval and a join check.
 
 ## How to report
 
