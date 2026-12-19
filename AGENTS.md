@@ -35,8 +35,11 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 ## Running experiments
 
 - Settings are `key=value` (`src/cli.rs`): judge limits (`limits=strict|loose`, `shift=PX` up to 7, `stroke`, `stroke_abs`, `run`, `bend`), fitter parameters, and `cut=on` (letter cutting, `src/cut.rs`). `shift` is the reading-error knob: how far any edge may move, in display px.
-- `scripts/run.sh NAME FITS "PACK KEYS" "JUDGE KEYS"` packs, verifies and renders review pages into `out/runs/NAME`, and appends one line to `out/runs/summary.txt`.
-- Long runs use binaries copied to `out/bin`. On macOS, rebuilding or overwriting a binary that is running kills it.
+- `scripts/run.sh NAME FITS "PACK KEYS" "JUDGE KEYS"` packs, verifies and renders review pages into `out/runs/NAME`, and appends one line to `out/runs/summary.txt`. `BIN=out/binN` picks the binaries.
+- `pack` keys: `levels`, `size`, `near` (grouping distance; default T − 0.5 px, but keep it at or below 3.5 px: coarser groups fail stroke and topology and the archive grows), `place` (placement grid, px).
+- A full pack takes 25–45 min on 16 cores. Runs over 2 hours go through `nohup`, since background shell tasks stop at 2 hours.
+- Long runs use binaries copied to a fresh `out/binN`. On macOS, rebuilding or overwriting a binary that is running kills it.
+- `stats ARCHIVE` estimates what use ids and places could cost under other predictions.
 - `compare ARCHIVE OUT_DIR PAGE ...` renders whole pages: original | archive | difference. Use it to judge where reading starts to suffer.
 
 ## Code

@@ -13,9 +13,11 @@ One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fo
 | 604 WOFF2 page fonts | 97,748,500 | 1.00× |
 | Archive, exact original points (lossless) | 93,684,007 | 1.04× |
 | Archive, refitted outlines | 23,577,705 | 4.15× |
-| **Archive, refitted + shared shape library** (`out/mushaf.mpa`) | **22,063,951** | **4.43×** |
+| Archive, refitted + shared shape library (`out/mushaf.mpa`) | 22,063,951 | 4.43× |
+| **Letters shared, loose stroke limits, 2 px shift** (`out/runs/letter-t2g`) | **7,518,382** | **13.0×** |
+| Same at 6 px shift, 1 px placement (`out/runs/letter-t6g-n3.5-p1`) | 4,433,104 | 22.0× |
 
-`verify` decodes the archive and judges all 83,669 tokens against the original fonts: all pass. Advances and page scales come back identical. The page JSON stays as it is (text, locations, row kinds); the archive holds each token's advance and outline, matched to the JSON by order.
+`verify` decodes each archive and judges all 83,669 tokens against the original fonts at its limits: all pass. The first three rows use strict limits; the last two the loose stroke limits and a larger shift limit (see below). Advances and page scales come back identical. The page JSON stays as it is (text, locations, row kinds); the archive holds each token's advance and outline, matched to the JSON by order.
 
 ## The yardstick (`src/judge.rs`)
 
@@ -81,7 +83,7 @@ The stroke model (`src/stroke.rs`, `strokes`) draws each ink part as centre line
 
 ## Shared shapes at an adjustable shift limit (2026-12-18)
 
-All runs are MPA2 archives with random access per page. `verify` judges every token against the original fonts with `LOOSE` stroke limits and the shift limit `shift=T` (all other checks unchanged). Fits: the loose refit (`limits=loose share=0.15 min=0.4 max=0.9`, 12,161,753 points), or the same refit of words cut into letters at their joins (`cut=on`, 12,807,213 points). Runs: `scripts/run.sh`; log in `out/runs/summary.txt`.
+All runs are MPA2 or MPA3 archives with random access per page. `verify` judges every token against the original fonts with `LOOSE` stroke limits and the shift limit `shift=T` (all other checks unchanged). Fits: the loose refit (`limits=loose share=0.15 min=0.4 max=0.9`, 12,161,753 points), or the same refit of words cut into letters at their joins (`cut=on`, 12,807,213 points). Runs: `scripts/run.sh`; log in `out/runs/summary.txt`.
 
 | Run | Levels | T | Bytes | Verify |
 | --- | --- | ---: | ---: | --- |
@@ -96,6 +98,21 @@ All runs are MPA2 archives with random access per page. `verify` judges every to
 | combo-t4 | as combo-t2 | 4 px | 6,481,032 | all pass |
 | letter-t6 | as letter-t2 (groups within 5.5 px) | 6 px | 6,695,925 | 1 fails (pack bug, fixed) |
 | letter-t6-n3.5 | as letter-t2, groups within 3.5 px | 6 px | 5,763,447 | all pass |
+| letter-t2g | as letter-t2, greedy settling | 2 px | 7,518,382 | all pass |
+| letter-t6g-n3.5 | as letter-t6-n3.5, greedy settling | 6 px | 4,790,134 | all pass |
+| letter-t3g | as letter-t2g | 3 px | 5,627,502 | all pass |
+| letter-t1g | as letter-t2g | 1 px | 13,723,332 | all pass |
+| letter-t4g | as letter-t2g | 4 px | 5,377,634 | all pass |
+| combo-t6g-n3.5 | word masters, then letters as letter-t6g-n3.5 | 6 px | 5,158,150 | all pass |
+| letter-t6g-n3.5-p0.5 | as letter-t6g-n3.5, shapes placed on a 0.5 px grid (MPA3) | 6 px | 4,664,094 | all pass |
+| letter-t6g-n3.5-p1 | as letter-t6g-n3.5, shapes placed on a 1 px grid (MPA3) | 6 px | 4,433,104 | all pass |
+
+Letters with greedy settling, by shift limit (groups within min(T − 0.5, 3.5) px):
+
+| Shift limit | 1 px | 2 px | 3 px | 4 px | 6 px | 6 px, 1 px placement |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bytes | 13,723,332 | 7,518,382 | 5,627,502 | 5,377,634 | 4,790,134 | 4,433,104 |
+| vs fonts | 7.1× | 13.0× | 17.4× | 18.2× | 20.4× | 22.0× |
 
 Findings:
 
@@ -103,10 +120,12 @@ Findings:
 - **Pieces of any size (idea 2) win.** piece-t2: 11,856 shapes used 482,288 times; 5.49M points stay own. Point positions are 8.0 MB of the 11.76 MB; use places 1.13 MB (≈ 19 bits per use), use ids 0.53 MB.
 - **Judging each use alone first** (piece-t2b): one bad use no longer drops the good uses near it. Uses 482k → 575k, own points 5.49M → 3.93M, 11.76 → 9.28 MB. Use places barely moved with anchors (≈ 16 bits per use).
 - **Letters (idea 2, cut)** add another 17%: 25,285 shapes used 799,267 times; own points 2.19M. Now use ids (1.00 MB) and places (1.50 MB) are a third of the archive. Ids already cost their order-0 entropy (`stats`); y from the anchor is ≈ 7.8 bits per use, because a letter sits at different heights in different ligatures. Predicting y from the previous use, or x from touching letter ends, measured worse.
-- **Combination (idea 3)** loses to letters alone: +0.6% at 2 px, +4.8% at 4 px. Word masters claim words (6,422 at 2 px) whose letters share more cheaply, and the higher the limit, the more they claim.
+- **Combination (idea 3)** loses to letters alone: +0.6% at 2 px, +4.8% at 4 px, +7.7% at 6 px (greedy). Word masters claim words (6,422 at 2 px) whose letters share more cheaply, and the higher the limit, the more they claim.
 - **Grouping must not follow the limit up.** Groups admit members within T − 0.5 px. At T = 6 that is too coarse: half the proposals fail stroke width or topology, and letter-t6 is larger than letter-t4.
 - A pack bug let one failing token through at T = 6: when no use lay near the failure spots, none was dropped, and settling took that as done. A failing token now always loses a use.
-- Grouping is coarse: a group admits members within T − 0.5 px, and the token judge then drops most proposals in the first round, mostly on stroke width. Extra passes recover them.
+- **Greedy settling** (`-g` runs): when each use passes alone but not all together, add them one at a time, largest saving first, keeping each that still passes. Replaces dropping uses near failure spots. −1.6% at 2 px, −17% at 6 px.
+- **Where reading changes:** [proof/shift/page-450.png](proof/shift/page-450.png) (also `page-3.png`, `page-226.png`) stacks the top three rows of a page: original, then 2 px (letter-t2g), 4 px (letter-t4), 6 px (letter-t6g-n3.5). At 2 px they look the same at display size. At 6 px baselines wobble and dots and marks drift visibly, though every word still reads. Zoomed 2× ([proof/shift/joins-226.png](proof/shift/joins-226.png): original, 2 px, 4 px), 4 px shows small notches where neighbouring letters meet at slightly different heights. The judge misses them: a notch is shorter than the 3-sample stroke run. A join check (neighbouring pieces keep their original relative offset within a fraction of a pixel) would stop them.
+- **Placement grid** (`place=PX`, MPA3): anchors and use places on a coarser grid cost fewer bits per use and move each use up to half a step more. At 6 px: 0.5 px grid −2.7%, 1 px grid −7.5% (use places 1.55 → 1.13 MB). Zoomed 2× ([proof/shift/place-450.png](proof/shift/place-450.png): original, 6 px on 0.25 px, 6 px on 1 px), the coarser grid looks no worse than the 6 px limit already does.
 
 ## The earlier 11.72 MB Ornaments archive under this yardstick
 

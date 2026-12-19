@@ -18,6 +18,15 @@ use rayon::prelude::*;
 use std::num::NonZeroU32;
 
 const MAGIC: &[u8; 4] = b"MPA3";
+/// MPA2 had no placement step: every use is on the coarse grid.
+const MAGIC_V2: &[u8; 4] = b"MPA2";
+
+/// Which layout an archive was written in; only the shared stream differs.
+#[derive(Clone, Copy)]
+enum Format {
+    V2,
+    V3,
+}
 /// A probability seen fewer times than this keeps the default start: a
 /// stored prior costs about a byte, more than a rarely used one saves.
 const PRIOR_MIN: u32 = 32;
@@ -339,9 +348,12 @@ fn page(c: &mut impl Coder, m: &mut Models, lib: Lib, src: Option<&Page>) -> Pag
 
 /// The placement step, then each shape: its anchor in placement steps and
 /// its contours.
-fn library(c: &mut impl Coder, src: Option<(Step, &[Entry])>) -> (Step, Vec<Entry>) {
+fn library(c: &mut impl Coder, format: Format, src: Option<(Step, &[Entry])>) -> (Step, Vec<Entry>) {
     let mut m = Models::new();
-    let step = Step::FINEST.0.saturating_add(m.count.code(c, src.map_or(0, |(s, _)| s.0.get() - 1)));
+    let step = match format {
+        Format::V2 => NonZeroU32::MIN,
+        Format::V3 => NonZeroU32::MIN.saturating_add(m.count.code(c, src.map_or(0, |(s, _)| s.0.get() - 1))),
+    };
     let s = step.get() as i32;
     let n = m.count.code(c, src.map_or(0, |(_, l)| l.len() as u32)) as usize;
     let entries = (0..n)
@@ -437,7 +449,7 @@ pub fn pack(a: &Archive) -> Vec<u8> {
     let shared = {
         let mut e = Encoder::default();
         priors(&mut e, Some(&trained));
-        library(&mut e, Some((a.step, &a.library)));
+        library(&mut e, Format::V3, Some((a.step, &a.library)));
         e.finish()
     };
     let start = Models::with(&trained);
@@ -465,7 +477,11 @@ pub struct Packed<'a> {
 
 impl<'a> Packed<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Self> {
-        let body = bytes.strip_prefix(MAGIC.as_slice()).with_context(|| format!("not a {} archive", String::from_utf8_lossy(MAGIC)))?;
+        let (format, body) = match bytes.split_at_checked(MAGIC.len()) {
+            Some((m, body)) if m == MAGIC => (Format::V3, body),
+            Some((m, body)) if m == MAGIC_V2 => (Format::V2, body),
+            _ => anyhow::bail!("not a {} archive", String::from_utf8_lossy(MAGIC)),
+        };
         let (n, rest) = read_varint(body).context("page count")?;
         let (lens, rest) = (0..=n).try_fold((Vec::new(), rest), |(mut v, r), _| {
             let (len, r) = read_varint(r)?;
@@ -481,7 +497,7 @@ impl<'a> Packed<'a> {
         let (shared, pages) = streams.split_first().context("shared stream")?;
         let mut d = Decoder::new(shared);
         let start = Models::with(&priors(&mut d, None));
-        let (step, library) = library(&mut d, None);
+        let (step, library) = library(&mut d, format, None);
         Ok(Self { library, step, start, pages: pages.to_vec() })
     }
     pub fn pages(&self) -> usize {

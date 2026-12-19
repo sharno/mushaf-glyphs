@@ -141,7 +141,7 @@ fn settle(lib: &Archive, tokens: &[Judged], fixed: &[Uses], active: Vec<Uses>, r
     let (unworthy, failing) = (lost(&active, &kept), lost(&kept, &next));
     let mut why: Vec<_> = why.into_iter().collect();
     why.sort();
-    eprintln!("  round {round}: {unworthy} uses of shapes not worth storing dropped, {failing} uses dropped near failures; failing tokens by check {why:?}");
+    eprintln!("  round {round}: {unworthy} uses of shapes not worth storing dropped, {failing} uses dropped from failing tokens; failing tokens by check {why:?}");
     if unworthy == 0 && failing == 0 { next } else { settle(lib, tokens, fixed, next, round + 1, limits) }
 }
 
