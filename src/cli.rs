@@ -17,7 +17,21 @@ pub const DEFAULT: Settings = Settings { limits: LIMITS, params: PARAMS, cut: No
 
 type Set = fn(Settings, &str) -> Result<Settings>;
 
+/// Named settings for building an archive, as the keys they stand for. All
+/// share one fit cache, made at `faithful`. Sizes and what the user saw are
+/// in README.md.
+pub const PRESETS: &[(&str, &str)] = &[
+    ("faithful", "limits=loose share=0.15 min=0.4 max=0.9 cut=on shift=1 join=0.5"),
+    ("balanced", "limits=loose share=0.15 min=0.4 max=0.9 cut=on shift=2 join=0.5"),
+    ("small", "limits=loose share=0.15 min=0.4 max=0.9 cut=on shift=2 join=0.5 stroke_abs=1 run=6"),
+];
+
 const KEYS: &[(&str, Set)] = &[
+    ("preset", |s, v| {
+        let (_, keys) = PRESETS.iter().find(|p| p.0 == v).with_context(|| format!("presets: {}", PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(" ")))?;
+        let keys: Vec<String> = keys.split(' ').map(String::from).collect();
+        apply(s, &keys)
+    }),
     ("limits", |s, v| {
         let limits = match v {
             "strict" => LIMITS,
@@ -69,10 +83,23 @@ pub fn keys() -> impl Iterator<Item = &'static str> {
     KEYS.iter().map(|k| k.0)
 }
 
+/// Applies settings keys only, on top of `s`.
+fn apply(s: Settings, keys: &[String]) -> Result<Settings> {
+    let (s, rest) = parse_from(s, keys)?;
+    match rest.first() {
+        Some((k, _)) => bail!("{k} is not a settings key"),
+        None => Ok(s),
+    }
+}
+
 /// Applies every known `key=value` in order; returns the others for the
 /// caller's own keys.
 pub fn parse(args: &[String]) -> Result<(Settings, Vec<(&str, &str)>)> {
-    args.iter().try_fold((DEFAULT, Vec::new()), |(s, mut rest), kv| {
+    parse_from(DEFAULT, args)
+}
+
+fn parse_from(start: Settings, args: &[String]) -> Result<(Settings, Vec<(&str, &str)>)> {
+    args.iter().try_fold((start, Vec::new()), |(s, mut rest), kv| {
         let (k, v) = kv.split_once('=').with_context(|| format!("{kv} is not key=value"))?;
         match KEYS.iter().find(|row| row.0 == k) {
             Some((_, set)) => Ok((set(s, v).with_context(|| format!("{k}={v}"))?, rest)),
@@ -82,4 +109,28 @@ pub fn parse(args: &[String]) -> Result<(Settings, Vec<(&str, &str)>)> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split(' ').map(String::from).collect()
+    }
+
+    #[test]
+    fn every_preset_is_its_keys() {
+        PRESETS.iter().for_each(|(name, keys)| {
+            let (named, listed) = (args(&format!("preset={name}")), args(keys));
+            let (by_name, by_keys) = (parse(&named).unwrap(), parse(&listed).unwrap());
+            assert_eq!(format!("{:?}", by_name.0), format!("{:?}", by_keys.0), "{name}");
+            assert!(by_name.1.is_empty() && by_keys.1.is_empty(), "{name}");
+        });
+    }
+
+    #[test]
+    fn unknown_preset_fails() {
+        assert!(parse(&args("preset=tiny")).is_err());
+    }
 }
