@@ -4,11 +4,11 @@
 //! usage: refit STRIDE [judge and fitter keys]
 
 use anyhow::{Context, Result};
-use mushaf_parts::cli;
-use mushaf_parts::fit::{ATTEMPTS, Encoded, encode};
-use mushaf_parts::grid::{Grid, GridPt};
-use mushaf_parts::judge::Reference;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::cli;
+use mushaf_glyphs::fit::{ATTEMPTS, Encoded, encode};
+use mushaf_glyphs::grid::{Grid, GridPt};
+use mushaf_glyphs::judge::Reference;
+use mushaf_glyphs::source::Book;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
             let whole = || encode(&w.outline, &r, &limits, &p);
             let e = match cut {
                 Some(c) => {
-                    let e = encode(&mushaf_parts::cut::letters(&w.outline, scale.0, &c), &r, &limits, &p);
+                    let e = encode(&mushaf_glyphs::cut::letters(&w.outline, scale.0, &c), &r, &limits, &p);
                     if e.report.passes(&limits) && e.fit.grid != Grid::Units { e } else { whole() }
                 }
                 None => whole(),
@@ -68,7 +68,7 @@ fn main() -> Result<()> {
     println!("  failing after all: {}", out.iter().filter(|o| !o.1.report.passes(&limits)).count());
     // Order-0 entropy of the point deltas: a plain coder's cost, before any
     // prediction from neighbouring points.
-    let deltas: Vec<(i32, i32, mushaf_parts::outline::Kind)> = out
+    let deltas: Vec<(i32, i32, mushaf_glyphs::outline::Kind)> = out
         .iter()
         .flat_map(|o| {
             o.1.fit.contours.iter().flatten().scan(GridPt::default(), |prev, s| {

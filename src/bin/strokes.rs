@@ -6,13 +6,13 @@
 //!        strokes sheet OUT.png PAGE:ROW:SLOT ...
 
 use anyhow::{Context, Result};
-use mushaf_parts::draw::{self, Label, PAPER};
-use mushaf_parts::fit::{PARAMS, Params, encode};
-use mushaf_parts::grid::GridPt;
-use mushaf_parts::judge::{Failure, LOOSE, Reference, Report};
-use mushaf_parts::outline::{Kind, Outline, Pt};
-use mushaf_parts::source::{Book, Word};
-use mushaf_parts::stroke::{self, Stroke, TOL, Tolerances};
+use mushaf_glyphs::draw::{self, Label, PAPER};
+use mushaf_glyphs::fit::{PARAMS, Params, encode};
+use mushaf_glyphs::grid::GridPt;
+use mushaf_glyphs::judge::{Failure, LOOSE, Reference, Report};
+use mushaf_glyphs::outline::{Kind, Outline, Pt};
+use mushaf_glyphs::source::{Book, Word};
+use mushaf_glyphs::stroke::{self, Stroke, TOL, Tolerances};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -100,7 +100,7 @@ fn stats(stride: usize, t: &Tolerances) -> Result<()> {
     let book = Book::open(&Book::default_root())?;
     let pages: Vec<_> = (1..=604u16).step_by(stride).collect::<Vec<_>>().into_par_iter().map(|n| book.page(n)).collect::<Result<_>>()?;
     let words: Vec<_> = pages.iter().flat_map(|p| p.words.iter().map(move |w| (p.scale, w))).collect();
-    let out: Vec<(Trial, mushaf_parts::fit::Encoded)> = words
+    let out: Vec<(Trial, mushaf_glyphs::fit::Encoded)> = words
         .par_iter()
         .map(|&(scale, w)| {
             let r = Reference::new(&w.outline, scale).context("empty word")?;

@@ -3,8 +3,8 @@
 //! usage: census [BOOK]
 
 use anyhow::Result;
-use mushaf_parts::outline::Outline;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::outline::Outline;
+use mushaf_glyphs::source::Book;
 use std::collections::HashMap;
 
 fn main() -> Result<()> {

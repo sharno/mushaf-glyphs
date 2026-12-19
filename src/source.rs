@@ -121,14 +121,12 @@ pub struct Book(PathBuf);
 
 impl Book {
     pub fn open(root: &Path) -> Result<Self> {
-        ensure!(root.join("pages/1.json").exists(), "no Hifz book at {root:?}");
+        ensure!(root.join("pages/1.json").exists(), "no Hifz book at {root:?}; set MUSHAF_BOOK");
         Ok(Self(root.to_owned()))
     }
-    /// `$MUSHAF_BOOK`, else Hifz's generated book next to this repo's
-    /// author's checkout.
+    /// `$MUSHAF_BOOK`, else `book` in the working directory.
     pub fn default_root() -> PathBuf {
-        std::env::var_os("MUSHAF_BOOK")
-            .map_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("hifz/build/generated/book"), PathBuf::from)
+        std::env::var_os("MUSHAF_BOOK").map_or_else(|| PathBuf::from("book"), PathBuf::from)
     }
 
     pub fn page(&self, number: u16) -> Result<Page> {

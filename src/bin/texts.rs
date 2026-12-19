@@ -4,8 +4,8 @@
 //! would make equal font shapes differ on screen.
 
 use anyhow::Result;
-use mushaf_parts::outline::Outline;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::outline::Outline;
+use mushaf_glyphs::source::Book;
 use std::collections::HashMap;
 
 /// Width and height of each contour, font units.

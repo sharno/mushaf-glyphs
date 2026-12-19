@@ -1,9 +1,9 @@
-# mushaf-reader
+# mushaf-glyphs-reader
 
 A standalone Rust reader for the 604-page Ornaments archive (QGR3, Boxes mode). Ship this crate and the trusted archive. No source fonts, encoder or learned models are needed.
 
 ```rust
-use mushaf_reader::Book;
+use mushaf_glyphs_reader::Book;
 
 let book = Book::open("mushaf-ornaments.qpc")?;
 let image = book.render(226)?;

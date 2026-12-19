@@ -1,8 +1,8 @@
 //! Distribution of turn angles at on-curve joints of the original outlines,
 //! to see whether calligraphic corners separate from smooth joins.
 use anyhow::Result;
-use mushaf_parts::outline::{Pt, Seg};
-use mushaf_parts::source::Book;
+use mushaf_glyphs::outline::{Pt, Seg};
+use mushaf_glyphs::source::Book;
 
 fn main() -> Result<()> {
     let pages = Book::open(&Book::default_root())?.pages()?;

@@ -1,6 +1,6 @@
-# mushaf-parts
+# mushaf-glyphs
 
-One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fonts draw (77,433 words and 6,236 verse markers) is judged against its original outline, never against an earlier archive. Distances are in display pixels of Hifz's 1,200 px row (`src/page.rs` scale), at 4 subpixels per pixel.
+One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fonts draw (77,433 words and 6,236 verse markers) is judged against its original outline, never against an earlier archive. Distances are in display pixels of Hifz's 1,200 px row (`Scale` in `src/source.rs`), at 4 subpixels per pixel.
 
 ## Non-negotiables
 
@@ -24,13 +24,13 @@ One archive that replaces Hifz's 604 per-page QPC V2 fonts. Every token those fo
 
 ## Building an archive
 
-This repository holds code only. The QPC V2 page fonts belong to the King Fahd Glorious Quran Printing Complex, and archives built from them are derived from those fonts, so none are published here. Build one from your own copy:
+The code is MIT licensed ([LICENSE](LICENSE)). The QPC V2 page fonts belong to the King Fahd Glorious Quran Printing Complex, and archives built from them are derived from those fonts, so neither is published here; the images in `proof/` are renders of them for comparison. Build an archive from your own copy:
 
 ```sh
 MUSHAF_BOOK=DIR scripts/build.sh faithful out/faithful.mpa
 ```
 
-`DIR` holds Hifz's generated book: `pages/N.json` (rows of tokens with their glyph codes) and `pages/N.woff2` (the page's QPC V2 font) for N = 1..604. `build.sh` refits every token (10–20 minutes on 16 cores), packs, and verifies every token against the fonts. Builds are deterministic.
+`DIR` (default `./book`) holds the book [Hifz](https://github.com/sharno/hifz) generates with `cargo run --locked -p xtask -- assets` into `build/generated/book`: `pages/N.json` (rows of tokens with their glyph codes) and `pages/N.woff2` (the page's QPC V2 font) for N = 1..604. `build.sh` refits every token (10–20 minutes on 16 cores), packs, and verifies every token against the fonts. Builds are deterministic.
 
 | Preset | Shift: letters | Joins | Stroke check | Bytes | vs fonts |
 | --- | --- | --- | --- | ---: | ---: |

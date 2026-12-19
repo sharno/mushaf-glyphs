@@ -6,11 +6,11 @@
 //! stepping over 0.25 px and ripples over 0.25 px ringed.
 
 use anyhow::{Context, Result};
-use mushaf_parts::archive;
-use mushaf_parts::draw;
-use mushaf_parts::judge::{FAR, LIMITS, Limits, MAX_SHIFT, Reference};
-use mushaf_parts::outline::Pt;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::archive;
+use mushaf_glyphs::draw;
+use mushaf_glyphs::judge::{FAR, LIMITS, Limits, MAX_SHIFT, Reference};
+use mushaf_glyphs::outline::Pt;
+use mushaf_glyphs::source::Book;
 
 /// What the word is judged as.
 enum Candidate {

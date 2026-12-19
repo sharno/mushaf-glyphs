@@ -1,13 +1,13 @@
-//! Judges another archive (a QGR3 file read through `mushaf-reader`) against
+//! Judges another archive (a QGR3 file read through `mushaf-glyphs-reader`) against
 //! the original page fonts with this project's yardstick.
 //!
 //! usage: astra ARCHIVE
 
 use anyhow::{Context, Result, ensure};
-use mushaf_parts::judge::{Failure, LIMITS, Reference};
-use mushaf_parts::outline::{Collector, Outline};
-use mushaf_parts::source::Book;
-use mushaf_reader::{Piece, Row};
+use mushaf_glyphs::judge::{Failure, LIMITS, Reference};
+use mushaf_glyphs::outline::{Collector, Outline};
+use mushaf_glyphs::source::Book;
+use mushaf_glyphs_reader::{Piece, Row};
 use rayon::prelude::*;
 use tiny_skia::PathSegment;
 use ttf_parser::OutlineBuilder;
@@ -32,7 +32,7 @@ type Check = (u16, bool, Vec<Failure>, f32);
 
 fn main() -> Result<()> {
     let path = std::env::args().nth(1).context("usage: astra ARCHIVE")?;
-    let theirs = mushaf_reader::Book::open(&path)?;
+    let theirs = mushaf_glyphs_reader::Book::open(&path)?;
     let book = Book::open(&Book::default_root())?.pages()?;
     let checks: Vec<Check> = book
         .par_iter()

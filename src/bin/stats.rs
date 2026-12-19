@@ -5,7 +5,7 @@
 //! usage: stats ARCHIVE
 
 use anyhow::{Context, Result};
-use mushaf_parts::archive::{self, Entry, Use};
+use mushaf_glyphs::archive::{self, Entry, Use};
 use std::collections::HashMap;
 use std::hash::Hash;
 

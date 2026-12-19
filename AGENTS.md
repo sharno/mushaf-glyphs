@@ -1,6 +1,6 @@
 # Agent guide
 
-One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748,500 bytes). Goal: as small as possible while every word stays visually faithful. Source fonts and page JSON: `~/hifz/build/generated/book` (`Book::default_root`). Results, trials and commands: `README.md`.
+One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748,500 bytes). Goal: as small as possible while every word stays visually faithful. Source fonts and page JSON: `$MUSHAF_BOOK`, else `./book` (`Book::default_root`). Results, trials and commands: `README.md`.
 
 ## Never compromise
 
@@ -31,7 +31,7 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 ## Judge on the device
 
 - Judge visual results at the size readers see them: a phone shows a 1,200 px row at about full size. Images shrunk to fit a desktop window hide 1–2 px flaws.
-- Show the worst-scoring tokens in the conversation (`inspect PAGE ROW SLOT ARCHIVE PNG`), letter bodies first. Do not push files to the user's phone.
+- Show the worst-scoring tokens in the conversation (`inspect PAGE ROW SLOT ARCHIVE PNG`),, letter bodies first.
 
 ## How to report
 

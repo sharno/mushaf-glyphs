@@ -5,10 +5,10 @@
 //! usage: compare ARCHIVE OUT_DIR [ZOOM] PAGE ...
 
 use anyhow::{Context, Result};
-use mushaf_parts::archive;
-use mushaf_parts::draw::PAPER;
-use mushaf_parts::outline::{Outline, Pt};
-use mushaf_parts::source::{Book, Scale};
+use mushaf_glyphs::archive;
+use mushaf_glyphs::draw::PAPER;
+use mushaf_glyphs::outline::{Outline, Pt};
+use mushaf_glyphs::source::{Book, Scale};
 use std::path::Path;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 

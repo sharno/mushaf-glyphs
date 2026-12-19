@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use mushaf_reader::Book;
+use mushaf_glyphs_reader::Book;
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);

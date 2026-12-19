@@ -5,12 +5,12 @@
 //! With word ids, renders only those, at 10× instead of 4×.
 
 use anyhow::{Context, Result};
-use mushaf_parts::draw::{self, Label, PAPER};
-use mushaf_parts::archive::{self, BASE};
-use mushaf_parts::judge::{LIMITS, Reference};
-use mushaf_parts::outline::{Kind, Pt};
-use mushaf_parts::review::{Id, select};
-use mushaf_parts::source::Book;
+use mushaf_glyphs::draw::{self, Label, PAPER};
+use mushaf_glyphs::archive::{self, BASE};
+use mushaf_glyphs::judge::{LIMITS, Reference};
+use mushaf_glyphs::outline::{Kind, Pt};
+use mushaf_glyphs::review::{Id, select};
+use mushaf_glyphs::source::Book;
 use rayon::prelude::*;
 use std::{fs, path::PathBuf};
 

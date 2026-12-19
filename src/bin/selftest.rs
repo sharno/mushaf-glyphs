@@ -4,9 +4,9 @@
 //! usage: selftest [BOOK]
 
 use anyhow::Result;
-use mushaf_parts::judge::{Failure, LIMITS, Reference, Report};
-use mushaf_parts::outline::{Outline, Pt};
-use mushaf_parts::source::{Book, Scale, Word};
+use mushaf_glyphs::judge::{Failure, LIMITS, Reference, Report};
+use mushaf_glyphs::outline::{Outline, Pt};
+use mushaf_glyphs::source::{Book, Scale, Word};
 use rayon::prelude::*;
 use std::time::Instant;
 

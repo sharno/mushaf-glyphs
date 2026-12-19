@@ -1,8 +1,8 @@
 //! The yardstick on shapes with known answers, at 1 font unit = 1 px.
 
-use mushaf_parts::judge::{Failure, LIMITS, Reference, Report, Topology};
-use mushaf_parts::outline::{Contour, Kind, Outline, Pt, Seg};
-use mushaf_parts::source::Scale;
+use mushaf_glyphs::judge::{Failure, LIMITS, Reference, Report, Topology};
+use mushaf_glyphs::outline::{Contour, Kind, Outline, Pt, Seg};
+use mushaf_glyphs::source::Scale;
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Contour {
     Contour {
@@ -192,7 +192,7 @@ fn joined() -> Outline {
 
 /// The cut word with the letter right of the cut moved by `d`.
 fn moved_right_letter(d: Pt) -> Outline {
-    let cut = mushaf_parts::cut::letters(&joined(), 1., &mushaf_parts::cut::SETTINGS);
+    let cut = mushaf_glyphs::cut::letters(&joined(), 1., &mushaf_glyphs::cut::SETTINGS);
     assert_eq!(cut.0.len(), 2, "one cut expected");
     Outline(
         cut.0
@@ -205,7 +205,7 @@ fn moved_right_letter(d: Pt) -> Outline {
     )
 }
 
-const JOINS: mushaf_parts::judge::Limits = mushaf_parts::judge::Limits { shift_px: 2., join_px: Some(0.5), ..LIMITS };
+const JOINS: mushaf_glyphs::judge::Limits = mushaf_glyphs::judge::Limits { shift_px: 2., join_px: Some(0.5), ..LIMITS };
 
 #[test]
 fn whole_word_moved_keeps_its_joins() {
@@ -227,7 +227,7 @@ fn letter_moved_apart_from_its_neighbour_fails_as_a_crack() {
     // The pieces overlap 0.25 px each way, so 0.75 px leaves a 0.25 px gap:
     // too thin for topology, but a light line through the stroke.
     let r = Reference::new(&joined(), Scale(1.)).unwrap().judge(&moved_right_letter(Pt::new(0.75, 0.)), &JOINS);
-    assert_eq!(r.join_px, mushaf_parts::judge::FAR, "{r:?}");
+    assert_eq!(r.join_px, mushaf_glyphs::judge::FAR, "{r:?}");
     assert_eq!(r.failures(&JOINS), vec![Failure::Join], "{r:?}");
 }
 
@@ -237,7 +237,7 @@ fn bumped(bump: f32) -> Outline {
     Outline(vec![Contour { start: Pt::new(0., 0.), segs: pts.map(|(x, y)| Seg::Line(Pt::new(x, y))).to_vec() }])
 }
 
-const RIPPLES: mushaf_parts::judge::Limits = mushaf_parts::judge::Limits { wobble_px: Some(0.25), ..LIMITS };
+const RIPPLES: mushaf_glyphs::judge::Limits = mushaf_glyphs::judge::Limits { wobble_px: Some(0.25), ..LIMITS };
 
 #[test]
 fn moved_bar_has_no_ripple() {
@@ -258,7 +258,7 @@ fn bump_in_a_straight_edge_fails_on_wobble() {
 fn dot_may_move_up_to_its_own_limit() {
     // The 3 px dot moved 1.5 px: past the 1 px body limit, within 2 px for marks.
     let moved = Outline(vec![rect(0., 0., 40., 3.), rect(19.5, 8., 22.5, 11.), rect(50., 0., 70., 20.), reversed(rect(55., 5., 65., 15.))]);
-    let marks = mushaf_parts::judge::Limits { mark_shift_px: Some(2.), ..LIMITS };
+    let marks = mushaf_glyphs::judge::Limits { mark_shift_px: Some(2.), ..LIMITS };
     let r = judge(&word(3.), &moved);
     assert!(r.shift_px < 0.01 && (r.mark_shift_px - 1.5).abs() < 0.05, "{r:?}");
     assert!(r.failures(&LIMITS).contains(&Failure::Shift), "{r:?}");

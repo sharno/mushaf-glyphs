@@ -9,17 +9,17 @@
 //! any. `near` defaults to the shift limit less 0.5 px.
 
 use anyhow::{Context, Result, ensure};
-use mushaf_parts::archive::{self, Archive, BASE, Entry, Page, Shape, Step, Token, Use};
-use mushaf_parts::cache::{self, Fitted, Source as Made};
-use mushaf_parts::cut::letters;
-use mushaf_parts::cli;
-use mushaf_parts::fit::refit;
-use mushaf_parts::grid::{Grid, StoredContour};
-use mushaf_parts::draw::{self, Label, PAPER};
-use mushaf_parts::judge::{Failure, Ink, Limits, Reference, Report, Spot};
-use mushaf_parts::outline::{Outline, Pt};
-use mushaf_parts::share::{self, Input, Level, Settings};
-use mushaf_parts::source::{self, Scale, Token as Source};
+use mushaf_glyphs::archive::{self, Archive, BASE, Entry, Page, Shape, Step, Token, Use};
+use mushaf_glyphs::cache::{self, Fitted, Source as Made};
+use mushaf_glyphs::cut::letters;
+use mushaf_glyphs::cli;
+use mushaf_glyphs::fit::refit;
+use mushaf_glyphs::grid::{Grid, StoredContour};
+use mushaf_glyphs::draw::{self, Label, PAPER};
+use mushaf_glyphs::judge::{Failure, Ink, Limits, Reference, Report, Spot};
+use mushaf_glyphs::outline::{Outline, Pt};
+use mushaf_glyphs::share::{self, Input, Level, Settings};
+use mushaf_glyphs::source::{self, Scale, Token as Source};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::time::Instant;

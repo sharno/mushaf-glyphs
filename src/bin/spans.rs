@@ -4,9 +4,9 @@
 //! usage: spans FITS
 
 use anyhow::{Context, Result};
-use mushaf_parts::cache;
-use mushaf_parts::grid::Grid;
-use mushaf_parts::outline::Kind;
+use mushaf_glyphs::cache;
+use mushaf_glyphs::grid::Grid;
+use mushaf_glyphs::outline::Kind;
 use std::collections::BTreeMap;
 
 fn main() -> Result<()> {

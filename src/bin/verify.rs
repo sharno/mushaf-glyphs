@@ -4,10 +4,10 @@
 //! usage: verify ARCHIVE [judge keys]
 
 use anyhow::{Context, Result, bail, ensure};
-use mushaf_parts::archive;
-use mushaf_parts::cli;
-use mushaf_parts::judge::{FAR, Failure, Reference, Report};
-use mushaf_parts::source::Book;
+use mushaf_glyphs::archive;
+use mushaf_glyphs::cli;
+use mushaf_glyphs::judge::{FAR, Failure, Reference, Report};
+use mushaf_glyphs::source::Book;
 use rayon::prelude::*;
 
 fn main() -> Result<()> {

@@ -4,13 +4,13 @@
 //! usage: cuts stats STRIDE | cuts sheet OUT.png PAGE:ROW:SLOT ...
 
 use anyhow::{Context, Result, bail};
-use mushaf_parts::cut::{SETTINGS, letters};
-use mushaf_parts::draw::{self, PAPER};
-use mushaf_parts::judge::{LIMITS, Reference};
-use mushaf_parts::outline::{Outline, Pt};
-use mushaf_parts::piece;
-use mushaf_parts::raster::SS;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::cut::{SETTINGS, letters};
+use mushaf_glyphs::draw::{self, PAPER};
+use mushaf_glyphs::judge::{LIMITS, Reference};
+use mushaf_glyphs::outline::{Outline, Pt};
+use mushaf_glyphs::piece;
+use mushaf_glyphs::raster::SS;
+use mushaf_glyphs::source::Book;
 use rayon::prelude::*;
 use tiny_skia::{Color, FillRule, Paint, Pixmap, Transform};
 
@@ -48,7 +48,7 @@ fn sheet(out: &str, ids: &[String]) -> Result<()> {
     const ZOOM: f32 = 6.;
     const GAP: u32 = 20;
     let book = Book::open(&Book::default_root())?;
-    let words: Vec<(f32, Outline, Outline, mushaf_parts::raster::Frame)> = ids
+    let words: Vec<(f32, Outline, Outline, mushaf_glyphs::raster::Frame)> = ids
         .iter()
         .map(|id| {
             let [page, row, slot]: [u16; 3] = id.split(':').map(str::parse).collect::<Result<Vec<u16>, _>>()?.try_into().ok().context("PAGE:ROW:SLOT")?;

@@ -6,10 +6,10 @@
 //! Uses the TEXTS most frequent texts, up to PER_TEXT occurrences each.
 
 use anyhow::{Context, Result};
-use mushaf_parts::cli;
-use mushaf_parts::judge::Reference;
-use mushaf_parts::outline::{Outline, Pt};
-use mushaf_parts::source::{Book, Word};
+use mushaf_glyphs::cli;
+use mushaf_glyphs::judge::Reference;
+use mushaf_glyphs::outline::{Outline, Pt};
+use mushaf_glyphs::source::{Book, Word};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -39,13 +39,13 @@ fn main() -> Result<()> {
     let rows: Vec<(f32, bool, bool, bool)> = pairs
         .par_iter()
         .map(|&((sa, wa), (sb, wb))| {
-            let r = Reference::new(&wb.outline, mushaf_parts::source::Scale(sb)).expect("non-empty");
+            let r = Reference::new(&wb.outline, mushaf_glyphs::source::Scale(sb)).expect("non-empty");
             // Move A's outline so its centroid lands on B's, in B's units.
             let d = (centroid(&wb.outline, sb) - centroid(&wa.outline, sa)) * (1. / sb);
             let cand = wa.outline.map(|p| p * (sa / sb) + d);
             let rep = r.judge(&cand, &limits);
             let f = rep.failures(&limits);
-            use mushaf_parts::judge::Failure::*;
+            use mushaf_glyphs::judge::Failure::*;
             (rep.shift_px, f.contains(&Stroke), f.contains(&Straightened), f.contains(&Topology))
         })
         .collect();

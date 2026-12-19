@@ -343,12 +343,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "mushaf-parts"
+name = "mushaf-glyphs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "i_overlay",
- "mushaf-reader",
+ "mushaf-glyphs-reader",
  "rayon",
  "rune-text-fonts",
  "serde",
@@ -359,7 +359,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mushaf-reader"
+name = "mushaf-glyphs-reader"
 version = "0.1.0"
 dependencies = [
  "anyhow",

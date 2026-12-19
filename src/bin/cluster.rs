@@ -5,9 +5,9 @@
 //! usage: cluster STRIDE THRESHOLD_PX [BOOK]
 
 use anyhow::{Context, Result};
-use mushaf_parts::outline::Pt;
-use mushaf_parts::piece::pieces;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::outline::Pt;
+use mushaf_glyphs::piece::pieces;
+use mushaf_glyphs::source::Book;
 use rayon::prelude::*;
 use std::collections::HashMap;
 

@@ -6,13 +6,13 @@
 //! refitting: a baseline for the coder alone.
 
 use anyhow::{Context, Result, bail, ensure};
-use mushaf_parts::cache::{self, Fitted, Source};
-use mushaf_parts::cut::letters;
-use mushaf_parts::cli;
-use mushaf_parts::fit::{Encoded, encode, original};
-use mushaf_parts::grid::Grid;
-use mushaf_parts::judge::Reference;
-use mushaf_parts::source::Book;
+use mushaf_glyphs::cache::{self, Fitted, Source};
+use mushaf_glyphs::cut::letters;
+use mushaf_glyphs::cli;
+use mushaf_glyphs::fit::{Encoded, encode, original};
+use mushaf_glyphs::grid::Grid;
+use mushaf_glyphs::judge::Reference;
+use mushaf_glyphs::source::Book;
 use rayon::prelude::*;
 use std::time::Instant;
 
