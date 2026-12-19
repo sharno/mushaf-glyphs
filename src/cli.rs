@@ -36,6 +36,17 @@ const KEYS: &[(&str, Set)] = &[
     ("stroke_abs", |s, v| Ok(Settings { limits: Limits { stroke_abs_px: v.parse()?, ..s.limits }, ..s })),
     ("run", |s, v| Ok(Settings { limits: Limits { stroke_run: v.parse()?, ..s.limits }, ..s })),
     ("bend", |s, v| Ok(Settings { limits: Limits { bend_px: v.parse()?, ..s.limits }, ..s })),
+    ("join", |s, v| {
+        let join_px = match v {
+            "off" => None,
+            _ => {
+                let j: f32 = v.parse()?;
+                ensure!(j > 0., "join is off or a positive px");
+                Some(j)
+            }
+        };
+        Ok(Settings { limits: Limits { join_px, ..s.limits }, ..s })
+    }),
     ("share", |s, v| Ok(Settings { params: Params { width_share: v.parse()?, ..s.params }, ..s })),
     ("min", |s, v| Ok(Settings { params: Params { min_tol: v.parse()?, ..s.params }, ..s })),
     ("max", |s, v| Ok(Settings { params: Params { max_tol: v.parse()?, ..s.params }, ..s })),

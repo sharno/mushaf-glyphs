@@ -2,6 +2,7 @@
 //! original QPC outline of the same occurrence, in display pixels of Hifz's
 //! 1,200 px row.
 
+use crate::cut;
 use crate::outline::{Outline, Pt, Seg};
 use crate::raster::{Frame, Mask, Parts, SS};
 use std::collections::HashMap;
@@ -22,6 +23,11 @@ pub struct Limits {
     /// A straight candidate segment fails when the original bends by more
     /// than this across it.
     pub bend_px: f32,
+    /// Where letters connect, the step between the ink just before and
+    /// just after the connection may differ from the original's by this
+    /// much. `None` leaves joins unchecked: only the shift limit holds them,
+    /// so two neighbours may each move the full limit in opposite directions.
+    pub join_px: Option<f32>,
 }
 pub const LIMITS: Limits = Limits {
     shift_px: 1.0,
@@ -29,6 +35,7 @@ pub const LIMITS: Limits = Limits {
     stroke_abs_px: 0.25,
     stroke_run: 3,
     bend_px: 0.3,
+    join_px: None,
 };
 /// Stroke widths may drift a little more (agreed 2026-12-18: tiny
 /// differences in hand-drawn strokes are fine if the word looks the same).
@@ -53,6 +60,19 @@ const FACING: f32 = 0.82; // cos 35°
 const CANDIDATE_FACING: f32 = 0.5; // cos 60°
 /// Straight segments shorter than this cannot flatten a visible curve.
 const FLAT_LEN: f32 = 3.;
+/// Columns a join is read along, px from its cut line. The outermost lie
+/// past the 0.25 px the cut pieces overlap, so each shows one piece only.
+/// Pieces move on a 0.25 px grid, so these offsets never lie on a piece's
+/// cut edge, and a crack of one grid step falls between two of them.
+const JOIN_COLUMNS: [f32; 8] = [-0.4375, -0.3125, -0.1875, -0.0625, 0.0625, 0.1875, 0.3125, 0.4375];
+/// Farthest a candidate edge may lie from the original's to be read as the
+/// same edge, px: past the largest shift this check is meant for.
+const JOIN_REACH: f32 = 3.;
+/// How far either side of a cut an edge must stay flat to be read, px, and
+/// the spacing it is read at: an edge rising more than one spacing between
+/// two readings is steeper than 45°.
+const JOIN_FLAT: f32 = 1.5;
+const JOIN_FLAT_STEP: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
 struct Edge {
@@ -138,6 +158,40 @@ impl Shape {
     }
     fn inked(&self, q: Pt) -> bool {
         self.winding(q) != 0
+    }
+
+    /// Ink intervals, in increasing y, along the vertical line at `x` under
+    /// the nonzero rule. Each edge counts on the half-open x range
+    /// `[min, max)`, so a line through a vertex or along a vertical edge
+    /// still counts every crossing once: fits sit on a 0.25 px grid, and a
+    /// line through their points is common.
+    fn column(&self, x: f32) -> Vec<(f32, f32)> {
+        let Some(cx) = cell(x, self.gw) else { return Vec::new() };
+        let mut ids: Vec<u32> = (0..self.gh).flat_map(|cy| self.grid[cy * self.gw + cx].iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut hits: Vec<(f32, i32)> = ids
+            .into_iter()
+            .map(|i| self.edges[i as usize])
+            .filter(|e| (e.a.x <= x && x < e.b.x) || (e.b.x <= x && x < e.a.x))
+            .map(|e| (e.a.y + (x - e.a.x) / (e.b.x - e.a.x) * (e.b.y - e.a.y), if e.b.x > e.a.x { 1 } else { -1 }))
+            .collect();
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        hits.into_iter()
+            .scan((0, 0f32), |(w, from), (y, dw)| {
+                let before = *w;
+                *w += dw;
+                Some(match (before == 0, *w == 0) {
+                    (true, false) => {
+                        *from = y;
+                        None
+                    }
+                    (false, true) => Some((*from, y)),
+                    _ => None,
+                })
+            })
+            .flatten()
+            .collect()
     }
 
     /// Nearest point on an edge belonging to `part` (any part when 0),
@@ -451,6 +505,78 @@ fn pair(a: Side, b: Side, n: (u32, u32), key: fn(&Edge) -> u32) -> Option<Vec<u3
 }
 type Side<'a> = (&'a Shape, &'a [Sample]);
 
+/// The interval holding `y`, else the nearest one.
+fn around(intervals: &[(f32, f32)], y: f32) -> Option<(f32, f32)> {
+    let gap = |&(a, b): &(f32, f32)| if (a..=b).contains(&y) { 0. } else { (a - y).abs().min((b - y).abs()) };
+    intervals.iter().copied().min_by(|p, q| gap(p).total_cmp(&gap(q)))
+}
+
+/// A connection where `cut::letters` separates two letters, in display
+/// pixels: the cut line, the middle of its ink, and the original's ink
+/// interval along each of `JOIN_COLUMNS`.
+#[derive(Clone, Debug)]
+struct Join {
+    x: f32,
+    mid: f32,
+    columns: [(f32, (f32, f32)); JOIN_COLUMNS.len()],
+    /// Whether the original's top and bottom edges run flatter than 45°
+    /// for `JOIN_FLAT` px either side of the cut. Only those are read: where
+    /// a connection meets a stem or a corner, a sideways move the shift
+    /// check allows reads as a large vertical step.
+    flat: (bool, bool),
+}
+impl Join {
+    /// The step compares the outermost columns, one on each side of the
+    /// cut. Each flat original edge there is matched to the candidate's nearest
+    /// edge of the same kind (where ink starts, or where it ends) within
+    /// `JOIN_REACH`. An edge with no match is not read: where the candidate
+    /// closes a sub-pixel gap under the connection, its ink runs on into the
+    /// stroke below and has no bottom edge there.
+    fn read(&self, cand: &Shape) -> JoinReading {
+        let at = Pt::new(self.x, self.mid);
+        let cracked = self.columns.iter().any(|&(x, (top, bottom))| !cand.column(x).iter().any(|c| c.0 < bottom && c.1 > top));
+        let ((xa, a), (xb, b)) = (self.columns[0], self.columns[JOIN_COLUMNS.len() - 1]);
+        let edges = |x: f32, (top, bottom): (f32, f32)| {
+            let column = cand.column(x);
+            (matching(column.iter().map(|c| c.0), top), matching(column.iter().map(|c| c.1), bottom))
+        };
+        let (ca, cb) = (edges(xa, a), edges(xb, b));
+        let step = |read: bool, o: (f32, f32), c: (Option<f32>, Option<f32>)| c.0.zip(c.1).filter(|_| read).map(|(c0, c1)| ((c1 - c0) - (o.1 - o.0)).abs());
+        let step = [step(self.flat.0, (a.0, b.0), (ca.0, cb.0)), step(self.flat.1, (a.1, b.1), (ca.1, cb.1))].into_iter().flatten().fold(0., f32::max);
+        if cracked { JoinReading::Cracked { at } } else { JoinReading::Smooth { at, step } }
+    }
+}
+
+/// The edge nearest `y` within `JOIN_REACH`.
+fn matching(edges: impl Iterator<Item = f32>, y: f32) -> Option<f32> {
+    edges.filter(|v| (v - y).abs() <= JOIN_REACH).min_by(|p, q| (p - y).abs().total_cmp(&(q - y).abs()))
+}
+
+/// One letter connection as the candidate draws it, in display pixels.
+#[derive(Clone, Copy, Debug)]
+pub enum JoinReading {
+    /// Ink runs across the cut; its edges step this much more than the
+    /// original's.
+    Smooth { at: Pt, step: f32 },
+    /// The pieces leave a gap across the connection: a light line through
+    /// the stroke, too thin for the topology check to count.
+    Cracked { at: Pt },
+}
+impl JoinReading {
+    pub fn at(&self) -> Pt {
+        match *self {
+            Self::Smooth { at, .. } | Self::Cracked { at } => at,
+        }
+    }
+    /// The step in px; a crack counts as `FAR`.
+    pub fn step(&self) -> f32 {
+        match *self {
+            Self::Smooth { step, .. } => step,
+            Self::Cracked { .. } => FAR,
+        }
+    }
+}
+
 /// Precomputed original word: build once, judge many candidates.
 pub struct Reference {
     frame: Frame,
@@ -458,6 +584,7 @@ pub struct Reference {
     parts: Parts,
     samples: Vec<Sample>,
     strokes: Vec<Stroke>,
+    joins: Vec<Join>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -484,6 +611,9 @@ pub struct Report {
     /// Straight candidate segments where the original bends.
     pub straightened: u32,
     pub topology: Topology,
+    /// Largest step across a letter connection beyond the original's, px;
+    /// `FAR` for a crack, 0 when the word has no connection.
+    pub join_px: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -492,6 +622,7 @@ pub enum Failure {
     Stroke,
     Straightened,
     Topology,
+    Join,
 }
 
 impl Report {
@@ -501,6 +632,7 @@ impl Report {
             (self.stroke.run >= l.stroke_run, Failure::Stroke),
             (self.straightened > 0, Failure::Straightened),
             (matches!(self.topology, Topology::Changed { .. }), Failure::Topology),
+            (l.join_px.is_some_and(|j| self.join_px > j), Failure::Join),
         ]
         .into_iter()
         .filter_map(|(f, k)| f.then_some(k))
@@ -530,7 +662,24 @@ impl Reference {
         let frame = Frame::around(original, scale)?;
         let mut shape = Shape::new(original, &frame);
         let parts = label(&mut shape, &Mask::of(original, &frame), GROW, &frame);
+        let joins = cut::seams(original, scale.0, &cut::SETTINGS)
+            .into_iter()
+            .filter_map(|s| {
+                let (top, bottom) = (frame.px(Pt::new(s.x, s.y0)), frame.px(Pt::new(s.x, s.y1)));
+                let mid = (top.y + bottom.y) / 2.;
+                let columns: Vec<_> = JOIN_COLUMNS.iter().map(|dx| Some((top.x + dx, around(&shape.column(top.x + dx), mid)?))).collect::<Option<_>>()?;
+                let n = (JOIN_FLAT / JOIN_FLAT_STEP) as i32;
+                let wide: Option<Vec<(f32, f32)>> = (-n..=n).map(|k| around(&shape.column(top.x + k as f32 * JOIN_FLAT_STEP), mid)).collect();
+                let flat = wide.map_or((false, false), |w| {
+                    let rise = |edge: fn(&(f32, f32)) -> f32| w.windows(2).all(|p| (edge(&p[1]) - edge(&p[0])).abs() <= JOIN_FLAT_STEP);
+                    (rise(|i| i.0), rise(|i| i.1))
+                });
+                let columns = columns.try_into().ok()?;
+                Some(Join { x: top.x, mid, columns, flat })
+            })
+            .collect();
         Some(Self {
+            joins,
             frame,
             samples: shape.samples(STEP),
             strokes: shape.strokes(STROKE_STEP, FACING),
@@ -599,15 +748,26 @@ impl Reference {
         spots.extend(stroke_spots);
         let flat = self.straight_spans_in(candidate, &shape, limits);
         spots.extend(flat.iter().map(|&(a, b, _)| Spot { at: (a + b) * 0.5, radius: (b - a).len() / 2. + 2. }));
+        let joins: Vec<JoinReading> = self.joins.iter().map(|j| j.read(&shape)).collect();
+        if let Some(limit) = limits.join_px {
+            spots.extend(joins.iter().filter(|j| j.step() > limit).map(|j| Spot { at: j.at(), radius: 3. }));
+        }
         (
             Report {
                 shift_px: widest,
                 stroke,
                 straightened: flat.len() as u32,
                 topology,
+                join_px: joins.iter().map(JoinReading::step).fold(0., f32::max),
             },
             spots,
         )
+    }
+
+    /// Every letter connection as the candidate draws it. For diagnostics.
+    pub fn joins(&self, candidate: &Outline) -> Vec<JoinReading> {
+        let shape = Shape::new(candidate, &self.frame);
+        self.joins.iter().map(|j| j.read(&shape)).collect()
     }
 
     /// Thinnest stroke of the original, px.

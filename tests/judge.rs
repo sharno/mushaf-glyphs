@@ -182,3 +182,51 @@ fn stored_points_rebuild_implied_midpoints() {
     assert_eq!(ring.segs.len(), 3);
     assert_eq!(ring.segs.last().unwrap().end(), ring.start);
 }
+
+/// Two 10 × 20 px letters joined on the baseline by a 3 px long, 2 px tall
+/// connection, which `cut::letters` cuts in its middle.
+fn joined() -> Outline {
+    let pts = [(23., 0.), (23., 20.), (13., 20.), (13., 2.), (10., 2.), (10., 20.), (0., 20.), (0., 0.)];
+    Outline(vec![Contour { start: Pt::new(0., 0.), segs: pts.map(|(x, y)| Seg::Line(Pt::new(x, y))).to_vec() }])
+}
+
+/// The cut word with the letter right of the cut moved by `d`.
+fn moved_right_letter(d: Pt) -> Outline {
+    let cut = mushaf_parts::cut::letters(&joined(), 1., &mushaf_parts::cut::SETTINGS);
+    assert_eq!(cut.0.len(), 2, "one cut expected");
+    Outline(
+        cut.0
+            .into_iter()
+            .map(|c| {
+                let o = Outline(vec![c]);
+                if o.bounds().unwrap().min.x > 5. { o.translate(d).0 } else { o.0 }.remove(0)
+            })
+            .collect(),
+    )
+}
+
+const JOINS: mushaf_parts::judge::Limits = mushaf_parts::judge::Limits { shift_px: 2., join_px: Some(0.5), ..LIMITS };
+
+#[test]
+fn whole_word_moved_keeps_its_joins() {
+    let r = Reference::new(&joined(), Scale(1.)).unwrap().judge(&moved_right_letter(Pt::new(0., 0.)).translate(Pt::new(0., 1.5)), &JOINS);
+    assert!(r.join_px < 0.1, "{r:?}");
+    assert!(r.passes(&JOINS), "{r:?}");
+}
+
+#[test]
+fn letter_moved_against_its_neighbour_fails_on_join() {
+    let r = Reference::new(&joined(), Scale(1.)).unwrap().judge(&moved_right_letter(Pt::new(0., 1.)), &JOINS);
+    assert!((r.join_px - 1.).abs() < 0.1, "{r:?}");
+    assert_eq!(r.failures(&JOINS), vec![Failure::Join], "{r:?}");
+    assert!(r.passes(&LIMITS), "joins are unchecked without a join limit: {r:?}");
+}
+
+#[test]
+fn letter_moved_apart_from_its_neighbour_fails_as_a_crack() {
+    // The pieces overlap 0.25 px each way, so 0.75 px leaves a 0.25 px gap:
+    // too thin for topology, but a light line through the stroke.
+    let r = Reference::new(&joined(), Scale(1.)).unwrap().judge(&moved_right_letter(Pt::new(0.75, 0.)), &JOINS);
+    assert_eq!(r.join_px, mushaf_parts::judge::FAR, "{r:?}");
+    assert_eq!(r.failures(&JOINS), vec![Failure::Join], "{r:?}");
+}

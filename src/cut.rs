@@ -139,10 +139,40 @@ pub fn letters(word: &Outline, scale: f32, s: &Settings) -> Outline {
     Outline(piece::pieces(word).iter().flat_map(|p| cut_piece(&p.outline(word), scale, sign, s)).collect())
 }
 
-fn cut_piece(o: &Outline, scale: f32, sign: f32, s: &Settings) -> Vec<Contour> {
+/// Where `letters` cuts a word: the vertical cut line and the connection's
+/// ink across it, in font units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seam {
+    pub x: f32,
+    pub y0: f32,
+    pub y1: f32,
+}
+
+pub fn seams(word: &Outline, scale: f32, s: &Settings) -> Vec<Seam> {
+    piece::pieces(word)
+        .iter()
+        .flat_map(|p| {
+            let (rings, at) = plan(&p.outline(word), scale, s);
+            at.into_iter()
+                .filter_map(|x| match column(&rings, x).as_slice() {
+                    [(y0, y1)] => Some(Seam { x: x / scale, y0: y0 / scale, y1: y1 / scale }),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A piece's rings in px and where to cut them.
+fn plan(o: &Outline, scale: f32, s: &Settings) -> (Vec<Vec<Pt>>, Vec<f32>) {
     let big = o.bounds().is_some_and(|b| b.width().max(b.height()) * scale >= s.min_body_px);
     let rings = o.flatten(scale, 0.02);
     let at = if big { cuts(&rings, s) } else { Vec::new() };
+    (rings, at)
+}
+
+fn cut_piece(o: &Outline, scale: f32, sign: f32, s: &Settings) -> Vec<Contour> {
+    let (rings, at) = plan(o, scale, s);
     if at.is_empty() {
         return o.0.clone();
     }
