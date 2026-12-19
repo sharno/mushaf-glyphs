@@ -1,6 +1,6 @@
 # Agent guide
 
-One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748,500 bytes). Goal: as small as possible while every word stays visually faithful. Source fonts and page JSON: `$MUSHAF_BOOK`, else `./book` (`Book::default_root`). Results, trials and commands: `README.md`.
+One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748,500 bytes). Goal: as small as possible while every word stays visually faithful. Source fonts and page JSON: `$MUSHAF_BOOK`, else `./book` (`Book::default_root`). Results and commands: `README.md`; trials, dead ends and open ideas: `RESEARCH.md`.
 
 ## Never compromise
 
@@ -36,7 +36,7 @@ One compact archive that replaces Hifz's 604 per-page QPC V2 WOFF2 fonts (97,748
 ## How to report
 
 - A size counts only when it comes from a packed archive that meets every rule above and `verify` passes on all 83,669 tokens. Label estimates (sampled pages, entropy) as estimates.
-- Report every trial in the same README table, failures included.
+- Report every trial in RESEARCH.md's trial log, failures included; move a dead end or open idea to its lists there.
 - Show visual proof of the worst cases, not only averages.
 - Results must be deterministic: two runs give identical bytes.
 
